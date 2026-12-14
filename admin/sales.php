@@ -1,0 +1,1096 @@
+
+<?php
+
+require_once __DIR__ . "/../config/auth.php";
+require_once __DIR__ . "/../includes/languages.php";
+
+requireLogin("../index.php");
+
+$isArabic = ($lang === "ar");
+$dir = $isArabic ? "rtl" : "ltr";
+
+$currentYear = (int) date("Y");
+$year = isset($_GET["year"]) ? (int) $_GET["year"] : $currentYear;
+
+if ($year < 2000 || $year > 2100) {
+    $year = $currentYear;
+}
+
+$page = isset($_GET["page"]) ? max(1, (int) $_GET["page"]) : 1;
+
+$perPage = 30;
+$offset = ($page - 1) * $perPage;
+
+$startDate = sprintf("%04d-01-01 00:00:00", $year);
+$endDate = sprintf("%04d-01-01 00:00:00", $year + 1);
+
+// --------------------------------------------------
+// 1. Statistiques générales
+// --------------------------------------------------
+
+$statsQuery = $pdo->prepare("
+    SELECT
+        COUNT(*) AS total_count,
+        COALESCE(SUM(total), 0) AS total_amount,
+        COALESCE(AVG(total), 0) AS average_sale
+    FROM sales
+    WHERE status = 'completed'
+      AND created_at >= ?
+      AND created_at < ?
+");
+
+$statsQuery->execute([$startDate, $endDate]);
+$stats = $statsQuery->fetch(PDO::FETCH_ASSOC);
+
+$totalSalesCount = (int) $stats["total_count"];
+$totalSalesAmount = (float) $stats["total_amount"];
+$averageSale = (float) $stats["average_sale"];
+
+// --------------------------------------------------
+// 2. Bénéfices
+// --------------------------------------------------
+
+$profitQuery = $pdo->prepare("
+    SELECT
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN sd.unit_cost IS NOT NULL
+                    THEN (sd.unit_price - sd.unit_cost) * sd.quantity
+                    ELSE 0
+                END
+            ),
+            0
+        ) AS total_profit,
+
+        SUM(
+            CASE
+                WHEN sd.unit_cost IS NULL THEN 1
+                ELSE 0
+            END
+        ) AS missing_cost_lines
+
+    FROM sales s
+    INNER JOIN sale_details sd ON sd.sale_id = s.id
+    WHERE s.status = 'completed'
+      AND s.created_at >= ?
+      AND s.created_at < ?
+");
+
+$profitQuery->execute([$startDate, $endDate]);
+$profitData = $profitQuery->fetch(PDO::FETCH_ASSOC);
+
+$totalProfit = (float) $profitData["total_profit"];
+$missingCostLines = (int) ($profitData["missing_cost_lines"] ?? 0);
+
+// --------------------------------------------------
+// 3. Nombre total de pages
+// --------------------------------------------------
+
+$countQuery = $pdo->prepare("
+    SELECT COUNT(*)
+    FROM sales
+    WHERE status = 'completed'
+      AND created_at >= ?
+      AND created_at < ?
+");
+
+$countQuery->execute([$startDate, $endDate]);
+
+$totalRows = (int) $countQuery->fetchColumn();
+$totalPages = max(1, (int) ceil($totalRows / $perPage));
+
+if ($page > $totalPages) {
+    $page = $totalPages;
+    $offset = ($page - 1) * $perPage;
+}
+
+
+// --------------------------------------------------
+// 4. Liste des ventes
+// --------------------------------------------------
+
+$salesQuery = $pdo->prepare("
+    SELECT
+        s.id,
+        s.user_id,
+        s.total,
+        s.created_at,
+        u.full_name
+
+    FROM sales s
+
+    LEFT JOIN users u ON u.id = s.user_id
+
+    WHERE s.status = 'completed'
+      AND s.created_at >= :start_date
+      AND s.created_at < :end_date
+
+    ORDER BY s.created_at DESC, s.id DESC
+
+    LIMIT :limit OFFSET :offset
+");
+
+$salesQuery->bindValue(":start_date", $startDate);
+$salesQuery->bindValue(":end_date", $endDate);
+$salesQuery->bindValue(":limit", $perPage, PDO::PARAM_INT);
+$salesQuery->bindValue(":offset", $offset, PDO::PARAM_INT);
+
+$salesQuery->execute();
+
+$sales = $salesQuery->fetchAll(PDO::FETCH_ASSOC);
+
+
+// --------------------------------------------------
+// 5. Détails des ventes de la page actuelle
+// --------------------------------------------------
+
+$saleDetails = [];
+
+if (!empty($sales)) {
+
+    $saleIds = array_column($sales, "id");
+
+    $placeholders = implode(",", array_fill(0, count($saleIds), "?"));
+
+    $detailsQuery = $pdo->prepare("
+        SELECT
+            sd.sale_id,
+            sd.quantity,
+            sd.unit_price,
+            sd.unit_cost,
+            sd.subtotal,
+
+            p.name AS product_name,
+
+            pv.color,
+            pv.size,
+            pv.barcode
+
+        FROM sale_details sd
+
+        LEFT JOIN product_variants pv
+            ON pv.id = sd.variant_id
+
+        LEFT JOIN products p
+            ON p.id = pv.product_id
+
+        WHERE sd.sale_id IN ($placeholders)
+
+        ORDER BY sd.sale_id DESC, sd.id ASC
+    ");
+
+    $detailsQuery->execute($saleIds);
+
+    foreach ($detailsQuery->fetchAll(PDO::FETCH_ASSOC) as $detail) {
+        $saleDetails[$detail["sale_id"]][] = $detail;
+    }
+}
+
+// --------------------------------------------------
+// 6. Données mensuelles des ventes
+// --------------------------------------------------
+
+$monthlySales = array_fill(1, 12, 0);
+$monthlyProfits = array_fill(1, 12, 0);
+
+$monthlySalesQuery = $pdo->prepare("
+    SELECT
+        MONTH(created_at) AS month_number,
+        COUNT(*) AS sales_count,
+        COALESCE(SUM(total), 0) AS amount
+
+    FROM sales
+
+    WHERE status = 'completed'
+      AND created_at >= ?
+      AND created_at < ?
+
+    GROUP BY MONTH(created_at)
+");
+
+$monthlySalesQuery->execute([$startDate, $endDate]);
+
+foreach ($monthlySalesQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $month = (int) $row["month_number"];
+    $monthlySales[$month] = (float) $row["amount"];
+}
+
+$monthlyProfitQuery = $pdo->prepare("
+    SELECT
+        MONTH(s.created_at) AS month_number,
+
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN sd.unit_cost IS NOT NULL
+                    THEN (sd.unit_price - sd.unit_cost) * sd.quantity
+                    ELSE 0
+                END
+            ),
+            0
+        ) AS profit
+
+    FROM sales s
+
+    INNER JOIN sale_details sd
+        ON sd.sale_id = s.id
+
+    WHERE s.status = 'completed'
+      AND s.created_at >= ?
+      AND s.created_at < ?
+
+    GROUP BY MONTH(s.created_at)
+");
+
+$monthlyProfitQuery->execute([$startDate, $endDate]);
+
+foreach ($monthlyProfitQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $month = (int) $row["month_number"];
+    $monthlyProfits[$month] = (float) $row["profit"];
+}
+
+// --------------------------------------------------
+// 7. Traductions
+// --------------------------------------------------
+
+$text = [
+    "fr" => [
+        "title" => "Détails des ventes",
+        "back" => "Retour au tableau de bord",
+        "year" => "Année",
+        "total_sales" => "Chiffre d'affaires",
+        "sales_count" => "Nombre de ventes",
+        "profit" => "Bénéfice estimé",
+        "average" => "Vente moyenne",
+        "chart_title" => "Évolution mensuelle",
+        "sales_chart" => "Ventes",
+        "profit_chart" => "Bénéfices",
+        "history" => "Historique des ventes",
+        "sale_id" => "N° vente",
+        "seller" => "Vendeur",
+        "date" => "Date",
+        "amount" => "Montant",
+        "details" => "Détails",
+        "product" => "Produit",
+        "variant" => "Variante",
+        "quantity" => "Quantité",
+        "unit_price" => "Prix unitaire",
+        "subtotal" => "Sous-total",
+        "no_sales" => "Aucune vente pour cette année.",
+        "no_details" => "Aucun détail disponible.",
+        "unknown_seller" => "Utilisateur inconnu",
+        "unknown_product" => "Produit supprimé ou inconnu",
+        "previous" => "Précédent",
+        "next" => "Suivant",
+        "page" => "Page",
+        "of" => "sur",
+        "cost_warning" => "Attention : certaines lignes de vente n'ont pas de coût d'achat enregistré. Le bénéfice affiché est donc partiel.",
+        "no_cost_warning" => "Le bénéfice est calculé à partir des coûts d'achat enregistrés.",
+        "barcode" => "Code-barres",
+        "color" => "Couleur",
+        "size" => "Taille",
+        "dh" => "DH",
+        "monthly_sales" => "Ventes mensuelles",
+        "monthly_profit" => "Bénéfices mensuels"
+    ],
+
+    "ar" => [
+        "title" => "تفاصيل المبيعات",
+        "back" => "العودة إلى لوحة التحكم",
+        "year" => "السنة",
+        "total_sales" => "إجمالي المبيعات",
+        "sales_count" => "عدد عمليات البيع",
+        "profit" => "الأرباح التقديرية",
+        "average" => "متوسط البيع",
+        "chart_title" => "تطور المبيعات الشهرية",
+        "sales_chart" => "المبيعات",
+        "profit_chart" => "الأرباح",
+        "history" => "سجل المبيعات",
+        "sale_id" => "رقم البيع",
+        "seller" => "البائع",
+        "date" => "التاريخ",
+        "amount" => "المبلغ",
+        "details" => "التفاصيل",
+        "product" => "المنتج",
+        "variant" => "النوع",
+        "quantity" => "الكمية",
+        "unit_price" => "ثمن الوحدة",
+        "subtotal" => "المجموع",
+        "no_sales" => "لا توجد مبيعات خلال هذه السنة.",
+        "no_details" => "لا توجد تفاصيل متاحة.",
+        "unknown_seller" => "مستخدم غير معروف",
+        "unknown_product" => "منتج محذوف أو غير معروف",
+        "previous" => "السابق",
+        "next" => "التالي",
+        "page" => "الصفحة",
+        "of" => "من",
+        "cost_warning" => "تنبيه: بعض تفاصيل البيع لا تتوفر على تكلفة الشراء. لذلك الأرباح المعروضة جزئية.",
+        "no_cost_warning" => "يتم حساب الأرباح اعتماداً على تكاليف الشراء المسجلة.",
+        "barcode" => "الباركود",
+        "color" => "اللون",
+        "size" => "المقاس",
+        "dh" => "درهم",
+        "monthly_sales" => "المبيعات الشهرية",
+        "monthly_profit" => "الأرباح الشهرية"
+    ]
+];
+
+$tr = $text[$isArabic ? "ar" : "fr"];
+
+function e($value) {
+    return htmlspecialchars((string) ($value ?? ""), ENT_QUOTES, "UTF-8");
+}
+
+$monthNames = $isArabic
+    ? [
+        "يناير", "فبراير", "مارس", "أبريل",
+        "ماي", "يونيو", "يوليوز", "غشت",
+        "شتنبر", "أكتوبر", "نونبر", "دجنبر"
+    ]
+    : [
+        "Janvier", "Février", "Mars", "Avril",
+        "Mai", "Juin", "Juillet", "Août",
+        "Septembre", "Octobre", "Novembre", "Décembre"
+    ];
+
+$chartSales = array_values($monthlySales);
+$chartProfits = array_values($monthlyProfits);
+
+?>
+
+<!DOCTYPE html>
+<html lang="<?= $isArabic ? "ar" : "fr" ?>" dir="<?= $dir ?>">
+
+<head>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title><?= e($tr["title"]) ?> - SmartStock</title>
+
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
+
+    <link
+        rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    >
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+
+        :root {
+            --primary: #6c63ff;
+            --background: #f8f9fa;
+            --text: #292d32;
+        }
+
+        body {
+            background: var(--background);
+            color: var(--text);
+            font-family: Arial, sans-serif;
+            margin: 0;
+        }
+
+        .main-container {
+            max-width: 1400px;
+            margin: auto;
+            padding: 30px 20px;
+        }
+
+        .page-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            flex-wrap: wrap;
+            margin-bottom: 25px;
+        }
+
+        .page-header h1 {
+            font-size: 26px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .back-link {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .back-link:hover {
+            text-decoration: underline;
+        }
+
+        .filter-card,
+        .chart-card,
+        .history-card {
+            background: white;
+            border-radius: 14px;
+            padding: 22px;
+            box-shadow: 0 3px 15px rgba(0,0,0,0.04);
+            margin-bottom: 22px;
+        }
+
+        .filter-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        .filter-card label {
+            font-weight: 600;
+            margin-bottom: 7px;
+        }
+
+        .form-select {
+            min-width: 140px;
+            border-radius: 9px;
+        }
+
+        .form-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 0.2rem rgba(108,99,255,0.15);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 18px;
+            margin-bottom: 22px;
+        }
+
+        .stat-card {
+            background: white;
+            border-radius: 14px;
+            padding: 22px;
+            box-shadow: 0 3px 15px rgba(0,0,0,0.04);
+            min-width: 0;
+        }
+
+        .stat-card .icon {
+            width: 43px;
+            height: 43px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 12px;
+            background: rgba(108,99,255,0.11);
+            color: var(--primary);
+            font-size: 19px;
+            margin-bottom: 14px;
+        }
+
+        .stat-card h3 {
+            font-size: 14px;
+            color: #777;
+            margin-bottom: 9px;
+        }
+
+        .stat-card .number {
+            font-size: 23px;
+            font-weight: 700;
+            overflow-wrap: anywhere;
+        }
+
+        .section-title {
+            font-size: 19px;
+            font-weight: 700;
+            margin-bottom: 20px;
+        }
+
+        .chart-wrapper {
+            position: relative;
+            height: 340px;
+            width: 100%;
+        }
+
+        .table-responsive {
+            border-radius: 10px;
+        }
+
+        .table {
+            vertical-align: middle;
+            margin-bottom: 0;
+        }
+
+        .table thead th {
+            background: #f4f3ff;
+            color: #555;
+            font-size: 13px;
+            white-space: nowrap;
+            padding: 14px;
+        }
+
+        .table tbody td {
+            padding: 14px;
+        }
+
+        .sale-details {
+            background: #f8f9ff;
+            border-radius: 10px;
+            padding: 13px;
+            margin-top: 8px;
+            min-width: 250px;
+        }
+
+        .sale-details summary {
+            color: var(--primary);
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .detail-table {
+            margin-top: 12px;
+            font-size: 13px;
+        }
+
+        .detail-table th {
+            background: #eeeeff;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 55px 20px;
+            color: #777;
+        }
+
+        .empty-state i {
+            font-size: 45px;
+            color: #c5c1ff;
+            margin-bottom: 15px;
+        }
+
+        .warning-box {
+            background: #fff8e5;
+            border: 1px solid #ffe3a3;
+            color: #805b00;
+            padding: 13px 16px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+
+        .pagination .page-link {
+            color: var(--primary);
+        }
+
+        .pagination .active .page-link {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: white;
+        }
+
+        @media (max-width: 992px) {
+            .stats-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 576px) {
+            .main-container {
+                padding: 20px 12px;
+            }
+
+            .stats-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .page-header h1 {
+                font-size: 22px;
+            }
+
+            .stat-card .number {
+                font-size: 21px;
+            }
+
+            .chart-wrapper {
+                height: 280px;
+            }
+        }
+
+    </style>
+
+</head>
+
+<body>
+
+<div class="main-container">
+
+    <!-- En-tête -->
+
+    <div class="page-header">
+
+        <div>
+            <h1>
+                <i class="fa-solid fa-chart-line" style="color:#6c63ff;"></i>
+                <?= e($tr["title"]) ?>
+            </h1>
+        </div>
+
+        <a href="index.php" class="back-link">
+            <i class="fa-solid fa-arrow-<?= $isArabic ? "right" : "left" ?>"></i>
+            <?= e($tr["back"]) ?>
+        </a>
+
+    </div>
+
+    <!-- Filtre par année -->
+
+    <form method="GET" class="filter-card">
+
+        <div>
+            <label for="year"><?= e($tr["year"]) ?></label>
+
+            <select
+                name="year"
+                id="year"
+                class="form-select"
+                onchange="this.form.submit()"
+            >
+
+                <?php for ($y = $currentYear; $y >= 2000; $y--): ?>
+
+                    <option
+                        value="<?= $y ?>"
+                        <?= $year === $y ? "selected" : "" ?>
+                    >
+                        <?= $y ?>
+                    </option>
+
+                <?php endfor; ?>
+
+            </select>
+        </div>
+
+        <div>
+            <span class="text-muted">
+                <?= e($tr["year"]) ?> :
+                <strong><?= $year ?></strong>
+            </span>
+        </div>
+
+    </form>
+
+    <!-- Statistiques -->
+
+    <div class="stats-grid">
+
+        <div class="stat-card">
+
+            <div class="icon">
+                <i class="fa-solid fa-money-bill-wave"></i>
+            </div>
+
+            <h3><?= e($tr["total_sales"]) ?></h3>
+
+            <div class="number">
+                <?= number_format($totalSalesAmount, 2, ",", " ") ?>
+                DH
+            </div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div class="icon">
+                <i class="fa-solid fa-receipt"></i>
+            </div>
+
+            <h3><?= e($tr["sales_count"]) ?></h3>
+
+            <div class="number">
+                <?= number_format($totalSalesCount, 0, ",", " ") ?>
+            </div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div class="icon">
+                <i class="fa-solid fa-chart-pie"></i>
+            </div>
+
+            <h3><?= e($tr["profit"]) ?></h3>
+
+            <div class="number">
+                <?= number_format($totalProfit, 2, ",", " ") ?>
+                DH
+            </div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div class="icon">
+                <i class="fa-solid fa-calculator"></i>
+            </div>
+
+            <h3><?= e($tr["average"]) ?></h3>
+
+            <div class="number">
+                <?= number_format($averageSale, 2, ",", " ") ?>
+                DH
+            </div>
+
+        </div>
+
+    </div>
+
+    <?php if ($missingCostLines > 0): ?>
+
+        <div class="warning-box">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <?= e($tr["cost_warning"]) ?>
+            (<?= $missingCostLines ?>)
+        </div>
+
+    <?php else: ?>
+
+        <div class="text-muted small mb-3">
+            <i class="fa-solid fa-circle-info"></i>
+            <?= e($tr["no_cost_warning"]) ?>
+        </div>
+
+    <?php endif; ?>
+
+    <!-- Graphique -->
+
+    <div class="chart-card">
+
+        <h2 class="section-title">
+            <i class="fa-solid fa-chart-column" style="color:#6c63ff;"></i>
+            <?= e($tr["chart_title"]) ?>
+        </h2>
+
+        <div class="chart-wrapper">
+            <canvas id="salesChart"></canvas>
+        </div>
+
+    </div>
+
+    <!-- Historique -->
+
+    <div class="history-card">
+
+        <h2 class="section-title">
+            <i class="fa-solid fa-clock-rotate-left" style="color:#6c63ff;"></i>
+            <?= e($tr["history"]) ?>
+        </h2>
+
+        <?php if (empty($sales)): ?>
+
+            <div class="empty-state">
+
+                <i class="fa-solid fa-receipt"></i>
+
+                <h4><?= e($tr["no_sales"]) ?></h4>
+
+                <p class="mb-0">
+                    <?= $year ?>
+                </p>
+
+            </div>
+
+        <?php else: ?>
+
+            <div class="table-responsive">
+
+                <table class="table table-hover">
+
+                    <thead>
+                        <tr>
+                            <th><?= e($tr["sale_id"]) ?></th>
+                            <th><?= e($tr["seller"]) ?></th>
+                            <th><?= e($tr["date"]) ?></th>
+                            <th><?= e($tr["amount"]) ?></th>
+                            <th><?= e($tr["details"]) ?></th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                    <?php foreach ($sales as $sale): ?>
+
+                        <tr>
+
+                            <td>
+                                <strong>#<?= (int) $sale["id"] ?></strong>
+                            </td>
+
+                            <td>
+                                <?= e($sale["full_name"] ?: $tr["unknown_seller"]) ?>
+                            </td>
+
+                            <td>
+                                <?= e(date("d/m/Y H:i", strtotime($sale["created_at"]))) ?>
+                            </td>
+
+                            <td>
+                                <strong>
+                                    <?= number_format((float) $sale["total"], 2, ",", " ") ?>
+                                    DH
+                                </strong>
+                            </td>
+
+                            <td>
+
+                                <details class="sale-details">
+
+                                    <summary>
+                                        <?= e($tr["details"]) ?>
+                                    </summary>
+
+                                    <?php $details = $saleDetails[$sale["id"]] ?? []; ?>
+
+                                    <?php if (empty($details)): ?>
+
+                                        <p class="text-muted small mt-2 mb-0">
+                                            <?= e($tr["no_details"]) ?>
+                                        </p>
+
+                                    <?php else: ?>
+
+                                        <div class="table-responsive">
+
+                                            <table class="table table-bordered detail-table">
+
+                                                <thead>
+                                                    <tr>
+                                                        <th><?= e($tr["product"]) ?></th>
+                                                        <th><?= e($tr["variant"]) ?></th>
+                                                        <th><?= e($tr["quantity"]) ?></th>
+                                                        <th><?= e($tr["unit_price"]) ?></th>
+                                                        <th><?= e($tr["subtotal"]) ?></th>
+                                                    </tr>
+                                                </thead>
+
+                                                <tbody>
+
+                                                <?php foreach ($details as $detail): ?>
+
+                                                    <?php
+                                                        $variantParts = [];
+
+                                                        if (!empty($detail["color"])) {
+                                                            $variantParts[] = $tr["color"] . ": " . $detail["color"];
+                                                        }
+
+                                                        if (!empty($detail["size"])) {
+                                                            $variantParts[] = $tr["size"] . ": " . $detail["size"];
+                                                        }
+
+                                                        if (!empty($detail["barcode"])) {
+                                                            $variantParts[] = $tr["barcode"] . ": " . $detail["barcode"];
+                                                        }
+                                                    ?>
+
+                                                    <tr>
+
+                                                        <td>
+                                                            <?= e($detail["product_name"] ?: $tr["unknown_product"]) ?>
+                                                        </td>
+
+                                                        <td>
+                                                            <?= e(implode(" | ", $variantParts) ?: "-") ?>
+                                                        </td>
+
+                                                        <td>
+                                                            <?= (int) $detail["quantity"] ?>
+                                                        </td>
+
+                                                        <td>
+                                                            <?= number_format((float) $detail["unit_price"], 2, ",", " ") ?>
+                                                            DH
+                                                        </td>
+
+                                                        <td>
+                                                            <?= number_format((float) $detail["subtotal"], 2, ",", " ") ?>
+                                                            DH
+                                                        </td>
+
+                                                    </tr>
+
+                                                <?php endforeach; ?>
+
+                                                </tbody>
+
+                                            </table>
+
+                                        </div>
+
+                                    <?php endif; ?>
+
+                                </details>
+
+                            </td>
+
+                        </tr>
+
+                    <?php endforeach; ?>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+            <!-- Pagination -->
+
+            <?php if ($totalPages > 1): ?>
+
+                <nav class="mt-4">
+
+                    <ul class="pagination justify-content-center flex-wrap">
+
+                        <?php if ($page > 1): ?>
+
+                            <li class="page-item">
+
+                                <a
+                                    class="page-link"
+                                    href="?year=<?= $year ?>&page=<?= $page - 1 ?>"
+                                >
+                                    <?= e($tr["previous"]) ?>
+                                </a>
+
+                            </li>
+
+                        <?php endif; ?>
+
+                        <li class="page-item active">
+
+                            <span class="page-link">
+                                <?= e($tr["page"]) ?>
+                                <?= $page ?>
+                                <?= e($tr["of"]) ?>
+                                <?= $totalPages ?>
+                            </span>
+
+                        </li>
+
+                        <?php if ($page < $totalPages): ?>
+
+                            <li class="page-item">
+
+                                <a
+                                    class="page-link"
+                                    href="?year=<?= $year ?>&page=<?= $page + 1 ?>"
+                                >
+                                    <?= e($tr["next"]) ?>
+                                </a>
+
+                            </li>
+
+                        <?php endif; ?>
+
+                    </ul>
+
+                </nav>
+
+            <?php endif; ?>
+
+        <?php endif; ?>
+
+    </div>
+
+</div>
+
+<script>
+
+const monthLabels = <?= json_encode($monthNames, JSON_UNESCAPED_UNICODE) ?>;
+const salesData = <?= json_encode($chartSales) ?>;
+const profitData = <?= json_encode($chartProfits) ?>;
+
+const isArabic = <?= $isArabic ? "true" : "false" ?>;
+
+const ctx = document.getElementById("salesChart");
+
+new Chart(ctx, {
+
+    type: "bar",
+
+    data: {
+
+        labels: monthLabels,
+
+        datasets: [
+
+            {
+                label: <?= json_encode($tr["sales_chart"], JSON_UNESCAPED_UNICODE) ?>,
+                data: salesData,
+                backgroundColor: "rgba(108, 99, 255, 0.75)",
+                borderColor: "#6c63ff",
+                borderWidth: 1,
+                borderRadius: 6
+            },
+
+            {
+                label: <?= json_encode($tr["profit_chart"], JSON_UNESCAPED_UNICODE) ?>,
+                data: profitData,
+                backgroundColor: "rgba(40, 167, 69, 0.65)",
+                borderColor: "#28a745",
+                borderWidth: 1,
+                borderRadius: 6
+            }
+
+        ]
+
+    },
+
+    options: {
+
+        responsive: true,
+        maintainAspectRatio: false,
+
+        plugins: {
+
+            legend: {
+                position: "top",
+                rtl: isArabic,
+                labels: {
+                    usePointStyle: true
+                }
+            },
+
+            tooltip: {
+                rtl: isArabic,
+                callbacks: {
+                    label: function(context) {
+                        return context.dataset.label + ": "
+                            + Number(context.raw).toLocaleString()
+                            + " DH";
+                    }
+                }
+            }
+
+        },
+
+        scales: {
+
+            y: {
+                beginAtZero: true,
+                ticks: {
+                    callback: function(value) {
+                        return Number(value).toLocaleString() + " DH";
+                    }
+                }
+            }
+
+        }
+
+    }
+
+});
+
+</script>
+
+</body>
+</html>

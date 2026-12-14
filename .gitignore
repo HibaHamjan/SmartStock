@@ -1,0 +1,13 @@
+﻿/vendor/
+/.env
+/config/database_test.php
+/test_database.php
+/test_timezone.php
+/scripts/test_delete_all_data.php
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+/config/database.php
+/database/*.sql

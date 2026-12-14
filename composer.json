@@ -1,0 +1,15 @@
+{
+    "name": "smartstock/app",
+    "description": "SmartStock inventory management",
+    "type": "project",
+    "authors": [
+        {
+            "name": "Hiba hamjan",
+            "email": "hibahamjan1@gmail.com"
+        }
+    ],
+    "require": {
+        "phpoffice/phpspreadsheet": "^5.12",
+        "mpdf/mpdf": "^8.3"
+    }
+}
