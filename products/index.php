@@ -10,6 +10,7 @@ $tr = [
     "fr" => [
         "title" => "Mes produits",
         "subtitle" => "Gestion et suivi de votre stock",
+        "dashboard" => "← Retour au tableau de bord",
         "add_product" => "+ Ajouter un produit",
         "search_placeholder" => "Nom, marque, code-barres, couleur...",
         "all_categories" => "Toutes les catégories",
@@ -31,6 +32,7 @@ $tr = [
     "ar" => [
         "title" => "منتجاتي",
         "subtitle" => "إدارة ومتابعة المخزون",
+        "dashboard" => "العودة إلى لوحة التحكم ←",
         "add_product" => "+ إضافة منتج",
         "search_placeholder" => "الاسم، الماركة، الباركود، اللون...",
         "all_categories" => "جميع الفئات",
@@ -196,6 +198,13 @@ function e($value) {
             margin: 0;
         }
 
+        .header-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
         .btn {
             display: inline-block;
             padding: 11px 17px;
@@ -205,6 +214,7 @@ function e($value) {
             border: none;
             cursor: pointer;
             font-size: 14px;
+            white-space: nowrap;
         }
 
         .btn-primary {
@@ -220,6 +230,11 @@ function e($value) {
         .btn-secondary {
             background: #e9eaf5;
             color: #333;
+        }
+
+        .btn-secondary:hover {
+            background: #dcddec;
+            color: #222;
         }
 
         .filters {
@@ -309,6 +324,15 @@ function e($value) {
             .header {
                 align-items: flex-start;
             }
+
+            .header-actions {
+                width: 100%;
+            }
+
+            .header-actions .btn {
+                flex: 1;
+                text-align: center;
+            }
         }
     </style>
 </head>
@@ -327,9 +351,17 @@ function e($value) {
             </p>
         </div>
 
-        <a href="create.php" class="btn btn-primary">
-            <?= e($tr["add_product"]) ?>
-        </a>
+        <div class="header-actions">
+
+            <a href="../admin/index.php" class="btn btn-secondary">
+                <?= e($tr["dashboard"]) ?>
+            </a>
+
+            <a href="create.php" class="btn btn-primary">
+                <?= e($tr["add_product"]) ?>
+            </a>
+
+        </div>
 
     </div>
 
