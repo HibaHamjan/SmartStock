@@ -1,4 +1,4 @@
-﻿/vendor/
+/vendor/
 /.env
 /config/database_test.php
 /test_database.php
@@ -9,5 +9,4 @@
 .vscode/
 .DS_Store
 Thumbs.db
-/config/database.php
 /database/*.sql
