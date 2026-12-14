@@ -12,12 +12,12 @@ $port = getenv('DB_PORT') ?: '3306';
 $dbname = getenv('DB_NAME') ?: '';
 $username = getenv('DB_USER') ?: '';
 $password = getenv('DB_PASSWORD') ?: '';
-
-if (!$host || !$dbname || !$username || !$password) {
+if (!$host || !$dbname || !$username) {
     error_log("SmartStock: Database environment variables are missing.");
     http_response_code(500);
     exit("Database configuration is missing.");
 }
+
 
 try {
     $pdo = new PDO(
