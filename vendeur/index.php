@@ -98,14 +98,21 @@ body {
 .price-details {
     background: #f8f9fa;
     border-radius: 8px;
-    padding: 9px;
+    padding: 10px;
     font-size: 13px;
-    line-height: 1.8;
 }
 
-.profit-text {
-    color: #198754;
+.sale-price-input {
+    max-width: 150px;
     font-weight: bold;
+}
+
+.cart-item {
+    border: 1px solid #eee;
+    border-radius: 10px;
+    padding: 13px;
+    margin-bottom: 12px;
+    background: #fff;
 }
 
 #reader {
@@ -160,7 +167,7 @@ body {
     <div class="mb-4">
         <h3 class="fw-bold mb-1">Nouvelle vente</h3>
         <p class="text-muted mb-0">
-            Enregistrer une vente et mettre à jour le stock.
+            Rechercher les produits et saisir leur prix de vente réel.
         </p>
     </div>
 
@@ -239,21 +246,9 @@ body {
 
                 <div class="total-box mb-3">
 
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <span class="fw-semibold">Total achat</span>
-                        <strong id="purchaseTotal">0.00 DH</strong>
-                    </div>
-
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <span class="fw-semibold">Total vente</span>
-                        <strong id="totalPrice" class="total-price">0.00 DH</strong>
-                    </div>
-
-                    <hr>
-
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="fw-semibold">Bénéfice estimé</span>
-                        <strong id="profitTotal" class="text-success">0.00 DH</strong>
+                        <span class="fw-semibold">Total à payer</span>
+                        <strong id="totalPrice" class="total-price">0.00 DH</strong>
                     </div>
 
                 </div>
@@ -357,8 +352,6 @@ const searchResults = document.getElementById("searchResults");
 const cartContainer = document.getElementById("cartContainer");
 
 const totalPrice = document.getElementById("totalPrice");
-const purchaseTotal = document.getElementById("purchaseTotal");
-const profitTotal = document.getElementById("profitTotal");
 
 const confirmSaleButton = document.getElementById("confirmSale");
 const clearCartButton = document.getElementById("clearCart");
@@ -380,26 +373,43 @@ const barcodeFormats = [
     Html5QrcodeSupportedFormats.UPC_E,
     Html5QrcodeSupportedFormats.CODE_128,
     Html5QrcodeSupportedFormats.CODE_39,
-    Html5QrcodeSupportedFormats.ITF
+    Html5QrcodeSupportedFormats.CODE_93,
+    Html5QrcodeSupportedFormats.ITF,
+    Html5QrcodeSupportedFormats.CODABAR,
+    Html5QrcodeSupportedFormats.QR_CODE,
+    Html5QrcodeSupportedFormats.DATA_MATRIX
 ];
 
 
 let cart = [];
 
 let searchTimeout = null;
+let searchRequestNumber = 0;
 
 let html5QrCode = null;
 
 let scannerRunning = false;
-
 let scannerStarting = false;
-
 let barcodeDetected = false;
+
+let saleInProgress = false;
 
 
 function formatPrice(price) {
-
     return Number(price).toFixed(2) + " DH";
+}
+
+
+function showMessage(message, type = "danger") {
+
+    saleMessage.innerHTML = "";
+
+    const alertBox = document.createElement("div");
+
+    alertBox.className = "alert alert-" + type;
+    alertBox.textContent = message;
+
+    saleMessage.appendChild(alertBox);
 
 }
 
@@ -409,6 +419,8 @@ function formatPrice(price) {
 async function searchProducts(query) {
 
     query = String(query || "").trim();
+
+    const currentRequest = ++searchRequestNumber;
 
     if (!query) {
 
@@ -429,39 +441,21 @@ async function searchProducts(query) {
 
         const data = await response.json();
 
+        if (currentRequest !== searchRequestNumber) {
+            return;
+        }
+
         if (!response.ok || !data.success) {
-
             throw new Error(data.message || "Erreur de recherche.");
-
         }
 
         displayProducts(data.products || []);
 
-
-        /* AJOUT AUTOMATIQUE SI LE CODE BARRES EST IDENTIQUE */
-
-        const exactMatch = (data.products || []).find(
-
-            product =>
-                String(product.barcode || "").trim() === query
-
-        );
-
-
-        if (exactMatch) {
-
-            addToCart(exactMatch);
-
-            searchInput.value = "";
-
-            searchResults.innerHTML =
-                '<div class="alert alert-success">Produit ajouté au panier.</div>';
-
-            searchInput.focus();
-
-        }
-
     } catch (error) {
+
+        if (currentRequest !== searchRequestNumber) {
+            return;
+        }
 
         searchResults.textContent = error.message;
 
@@ -495,7 +489,6 @@ function displayProducts(products) {
         const title = document.createElement("div");
 
         title.className = "fw-bold";
-
         title.textContent = product.product_name;
 
 
@@ -515,24 +508,16 @@ function displayProducts(products) {
 
         barcode.textContent =
             "Barcode: " + (product.barcode || "-") +
-            " | Stock: " + product.quantity;
+            " | Stock disponible: " + product.quantity;
 
 
-        const priceDetails = document.createElement("div");
+        const suggestedPrice = document.createElement("div");
 
-        priceDetails.className = "price-details mt-2";
+        suggestedPrice.className = "price-details mt-2";
 
-        const buyingPrice = Number(product.purchase_price);
-
-        const sellingPrice = Number(product.sale_price);
-
-        const profit = sellingPrice - buyingPrice;
-
-        priceDetails.innerHTML =
-            "Prix d'achat : <strong>" + formatPrice(buyingPrice) + "</strong><br>" +
-            "Prix de vente : <strong>" + formatPrice(sellingPrice) + "</strong><br>" +
-            "Bénéfice par unité : <strong class='profit-text'>" +
-            formatPrice(profit) + "</strong>";
+        suggestedPrice.textContent =
+            "Prix de vente suggéré : " +
+            formatPrice(product.sale_price);
 
 
         const bottom = document.createElement("div");
@@ -541,24 +526,37 @@ function displayProducts(products) {
             "d-flex justify-content-between align-items-center mt-3";
 
 
+        const stockStatus = document.createElement("small");
+
+        stockStatus.className =
+            Number(product.quantity) > 0
+                ? "text-success"
+                : "text-danger";
+
+        stockStatus.textContent =
+            Number(product.quantity) > 0
+                ? "Disponible"
+                : "Rupture de stock";
+
+
         const button = document.createElement("button");
 
         button.className = "btn btn-primary btn-sm";
 
-        button.textContent = "Ajouter";
+        button.textContent = "Ajouter au panier";
 
         button.disabled = Number(product.quantity) < 1;
 
         button.addEventListener("click", () => addToCart(product));
 
 
-        bottom.appendChild(button);
+        bottom.append(stockStatus, button);
 
         card.append(
             title,
             details,
             barcode,
-            priceDetails,
+            suggestedPrice,
             bottom
         );
 
@@ -575,6 +573,11 @@ function addToCart(product) {
 
     const id = Number(product.variant_id);
 
+    if (!Number.isInteger(id) || id <= 0) {
+        alert("Identifiant du produit invalide.");
+        return;
+    }
+
     const existing = cart.find(
         item => item.variant_id === id
     );
@@ -582,10 +585,8 @@ function addToCart(product) {
 
     if (existing) {
 
-        if (existing.quantity >= Number(product.quantity)) {
-
+        if (existing.quantity >= existing.available) {
             alert("Stock insuffisant.");
-
             return;
         }
 
@@ -594,29 +595,30 @@ function addToCart(product) {
     } else {
 
         if (Number(product.quantity) < 1) {
-
             alert("Ce produit est en rupture de stock.");
-
             return;
         }
+
+        const suggestedPrice = Number(product.sale_price);
 
         cart.push({
 
             variant_id: id,
 
-            product_name: product.product_name,
+            product_name: product.product_name || "",
 
-            brand: product.brand,
+            brand: product.brand || "",
 
-            color: product.color,
+            color: product.color || "",
 
-            size: product.size,
+            size: product.size || "",
 
-            barcode: product.barcode,
+            barcode: product.barcode || "",
 
-            purchase_price: Number(product.purchase_price),
-
-            sale_price: Number(product.sale_price),
+            // Le prix proposé est modifiable par le vendeur.
+            unit_price: Number.isFinite(suggestedPrice)
+                ? suggestedPrice
+                : 0,
 
             available: Number(product.quantity),
 
@@ -627,6 +629,60 @@ function addToCart(product) {
     }
 
     renderCart();
+
+}
+
+
+/* CHANGER LE PRIX DE VENTE */
+
+function updateItemPrice(index, value) {
+
+    if (!cart[index]) return;
+
+    const price = Number(value);
+
+    if (!Number.isFinite(price) || price < 0) {
+        cart[index].unit_price = 0;
+    } else {
+        cart[index].unit_price = Math.round(price * 100) / 100;
+    }
+
+    updateCartTotal();
+
+    const subtotalElement = document.getElementById(
+        "cartSubtotal-" + index
+    );
+
+    if (subtotalElement) {
+        subtotalElement.textContent = formatPrice(
+            cart[index].unit_price * cart[index].quantity
+        );
+    }
+
+}
+
+
+/* TOTAL DU PANIER */
+
+function updateCartTotal() {
+
+    const total = cart.reduce((sum, item) => {
+
+        return sum + (
+            Number(item.unit_price) * Number(item.quantity)
+        );
+
+    }, 0);
+
+    totalPrice.textContent = formatPrice(total);
+
+    confirmSaleButton.disabled =
+        cart.length === 0 ||
+        saleInProgress ||
+        cart.some(item =>
+            !Number.isFinite(Number(item.unit_price)) ||
+            Number(item.unit_price) < 0
+        );
 
 }
 
@@ -645,53 +701,27 @@ function renderCart() {
 
         totalPrice.textContent = "0.00 DH";
 
-        purchaseTotal.textContent = "0.00 DH";
-
-        profitTotal.textContent = "0.00 DH";
-
         confirmSaleButton.disabled = true;
-
         clearCartButton.disabled = true;
 
         return;
     }
 
 
-    let totalSelling = 0;
-
-    let totalBuying = 0;
-
-    let totalProfit = 0;
-
-
     cart.forEach((item, index) => {
 
         const subtotal =
-            item.sale_price * item.quantity;
-
-        const buyingSubtotal =
-            item.purchase_price * item.quantity;
-
-        const itemProfit =
-            subtotal - buyingSubtotal;
-
-
-        totalSelling += subtotal;
-
-        totalBuying += buyingSubtotal;
-
-        totalProfit += itemProfit;
+            Number(item.unit_price) * Number(item.quantity);
 
 
         const card = document.createElement("div");
 
-        card.className = "border rounded-3 p-3 mb-2";
+        card.className = "cart-item";
 
 
         const title = document.createElement("div");
 
         title.className = "fw-bold";
-
         title.textContent = item.product_name;
 
 
@@ -712,22 +742,35 @@ function renderCart() {
             "Barcode: " + (item.barcode || "-");
 
 
-        const price = document.createElement("div");
+        // Prix de vente modifiable
 
-        price.className = "price-details mt-2";
+        const priceLabel = document.createElement("label");
 
-        price.innerHTML =
-            "Achat/unité : <strong>" +
-            formatPrice(item.purchase_price) +
-            "</strong><br>" +
+        priceLabel.className = "form-label fw-semibold mt-3";
 
-            "Vente/unité : <strong>" +
-            formatPrice(item.sale_price) +
-            "</strong><br>" +
+        priceLabel.textContent = "Prix de vente par unité (DH)";
 
-            "Profit/unité : <strong class='profit-text'>" +
-            formatPrice(item.sale_price - item.purchase_price) +
-            "</strong>";
+
+        const priceInput = document.createElement("input");
+
+        priceInput.type = "number";
+        priceInput.className = "form-control sale-price-input";
+        priceInput.min = "0";
+        priceInput.step = "0.01";
+        priceInput.value = Number(item.unit_price).toFixed(2);
+        priceInput.required = true;
+
+        priceInput.addEventListener("input", () => {
+            updateItemPrice(index, priceInput.value);
+        });
+
+
+        const priceHelp = document.createElement("small");
+
+        priceHelp.className = "text-muted d-block mt-1";
+
+        priceHelp.textContent =
+            "Tu peux modifier le prix selon le prix réellement convenu avec le client.";
 
 
         const controls = document.createElement("div");
@@ -744,20 +787,16 @@ function renderCart() {
 
         const minus = document.createElement("button");
 
+        minus.type = "button";
         minus.className = "btn btn-outline-secondary btn-sm";
-
         minus.textContent = "-";
 
         minus.addEventListener("click", () => {
 
             if (item.quantity > 1) {
-
                 item.quantity--;
-
             } else {
-
                 cart.splice(index, 1);
-
             }
 
             renderCart();
@@ -772,8 +811,8 @@ function renderCart() {
 
         const plus = document.createElement("button");
 
+        plus.type = "button";
         plus.className = "btn btn-outline-secondary btn-sm";
-
         plus.textContent = "+";
 
         plus.addEventListener("click", () => {
@@ -796,25 +835,34 @@ function renderCart() {
         quantityBox.append(minus, quantity, plus);
 
 
-        const subtotalText = document.createElement("div");
+        const subtotalBox = document.createElement("div");
 
-        subtotalText.className = "text-end";
-
-        subtotalText.innerHTML =
-            "<strong>" + formatPrice(subtotal) + "</strong><br>" +
-            "<small class='text-muted'>Achat total : " +
-            formatPrice(buyingSubtotal) + "</small><br>" +
-            "<small class='text-success'>Profit : " +
-            formatPrice(itemProfit) + "</small>";
+        subtotalBox.className = "text-end";
 
 
-        controls.append(quantityBox, subtotalText);
+        const subtotalLabel = document.createElement("small");
+
+        subtotalLabel.className = "text-muted d-block";
+        subtotalLabel.textContent = "Sous-total";
+
+
+        const subtotalText = document.createElement("strong");
+
+        subtotalText.id = "cartSubtotal-" + index;
+        subtotalText.textContent = formatPrice(subtotal);
+
+
+        subtotalBox.append(subtotalLabel, subtotalText);
+
+        controls.append(quantityBox, subtotalBox);
 
         card.append(
             title,
             details,
             barcode,
-            price,
+            priceLabel,
+            priceInput,
+            priceHelp,
             controls
         );
 
@@ -823,16 +871,9 @@ function renderCart() {
     });
 
 
-    totalPrice.textContent = formatPrice(totalSelling);
-
-    purchaseTotal.textContent = formatPrice(totalBuying);
-
-    profitTotal.textContent = formatPrice(totalProfit);
-
-
-    confirmSaleButton.disabled = false;
-
     clearCartButton.disabled = false;
+
+    updateCartTotal();
 
 }
 
@@ -878,9 +919,7 @@ cameraButton.addEventListener("click", async () => {
 
 
         if (!cameras || cameras.length === 0) {
-
             throw new Error("Aucune caméra détectée.");
-
         }
 
 
@@ -960,9 +999,7 @@ async function stopScanner() {
         try {
 
             if (scannerRunning) {
-
                 await html5QrCode.stop();
-
             }
 
         } catch (error) {
@@ -1038,6 +1075,8 @@ searchInput.addEventListener("keydown", event => {
 
 clearCartButton.addEventListener("click", () => {
 
+    if (!cart.length) return;
+
     if (!confirm("Vider le panier ?")) return;
 
     cart = [];
@@ -1053,12 +1092,33 @@ clearCartButton.addEventListener("click", () => {
 
 confirmSaleButton.addEventListener("click", async () => {
 
-    if (!cart.length) return;
+    if (!cart.length || saleInProgress) return;
+
+
+    // Vérifier les prix avant l'envoi
+
+    for (const item of cart) {
+
+        if (
+            !Number.isFinite(Number(item.unit_price)) ||
+            Number(item.unit_price) < 0
+        ) {
+
+            alert("Vérifie le prix de vente de chaque produit.");
+
+            return;
+        }
+
+    }
+
 
     if (!confirm("Confirmer cette vente ?")) return;
 
 
+    saleInProgress = true;
+
     confirmSaleButton.disabled = true;
+    clearCartButton.disabled = true;
 
     saleMessage.textContent =
         "Enregistrement en cours...";
@@ -1082,7 +1142,9 @@ confirmSaleButton.addEventListener("click", async () => {
 
                     variant_id: item.variant_id,
 
-                    quantity: item.quantity
+                    quantity: item.quantity,
+
+                    unit_price: Number(item.unit_price)
 
                 }))
 
@@ -1108,12 +1170,12 @@ confirmSaleButton.addEventListener("click", async () => {
         renderCart();
 
 
-        saleMessage.innerHTML =
-            '<div class="alert alert-success">' +
-            'Vente #' + data.sale_id +
-            ' enregistrée avec succès. Total: ' +
-            formatPrice(data.total) +
-            '</div>';
+        showMessage(
+            "Vente #" + data.sale_id +
+            " enregistrée avec succès. Total : " +
+            formatPrice(data.total),
+            "success"
+        );
 
 
         searchResults.innerHTML =
@@ -1129,20 +1191,14 @@ confirmSaleButton.addEventListener("click", async () => {
 
     } catch (error) {
 
-        saleMessage.innerHTML = "";
-
-        const alertBox = document.createElement("div");
-
-        alertBox.className = "alert alert-danger";
-
-        alertBox.textContent = error.message;
-
-        saleMessage.appendChild(alertBox);
-
+        showMessage(error.message, "danger");
 
     } finally {
 
+        saleInProgress = false;
+
         confirmSaleButton.disabled = cart.length === 0;
+        clearCartButton.disabled = cart.length === 0;
 
     }
 
@@ -1165,7 +1221,6 @@ window.addEventListener("DOMContentLoaded", () => {
         searchProducts(barcode);
 
 
-        // Nettoyer l'URL après récupération du code
         window.history.replaceState(
             {},
             document.title,

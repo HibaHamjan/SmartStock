@@ -7,14 +7,6 @@ requireLogin("../index.php");
 
 $isArabic = ($lang === "ar");
 
-/*
-|--------------------------------------------------------------------------
-| TIMEZONE
-|--------------------------------------------------------------------------
-| المغرب حالياً UTC+0.
-| MySQL PDO session و PHP خاصهم يبقاو متوافقين مع UTC.
-*/
-
 date_default_timezone_set("UTC");
 
 $utcTimezone = new DateTimeZone("UTC");
@@ -54,13 +46,53 @@ if ($toDate !== "" && !isValidDate($toDate)) {
 
 /*
 |--------------------------------------------------------------------------
-| BUILD CONDITIONS
+| SAYYAR CALCULATION
+|--------------------------------------------------------------------------
+*/
+
+function calculateSayyar(float $unitPrice, float $unitCost): float
+{
+    $grossProfit = $unitPrice - $unitCost;
+
+    if ($grossProfit < 0) {
+        return 0;
+    }
+
+    if ($grossProfit < 100) {
+        return 10;
+    }
+
+    return 20;
+}
+
+/*
+|--------------------------------------------------------------------------
+| RETURNED QUANTITIES
+|--------------------------------------------------------------------------
+*/
+
+$returnJoin = "
+    LEFT JOIN (
+        SELECT
+            sale_detail_id,
+            SUM(quantity) AS returned_quantity,
+            SUM(subtotal) AS refunded_amount,
+            SUM(sayyar_reversed) AS sayyar_reversed
+        FROM return_details
+        GROUP BY sale_detail_id
+    ) rd ON rd.sale_detail_id = sd.id
+";
+
+/*
+|--------------------------------------------------------------------------
+| CONDITIONS
 |--------------------------------------------------------------------------
 */
 
 $where = [
     "s.status = 'completed'",
-    "sd.unit_cost IS NOT NULL"
+    "sd.unit_cost IS NOT NULL",
+    "(sd.quantity - COALESCE(rd.returned_quantity, 0)) > 0"
 ];
 
 $params = [];
@@ -96,12 +128,6 @@ if ($search !== "") {
 |--------------------------------------------------------------------------
 | DATE FILTERS
 |--------------------------------------------------------------------------
-| created_at هو TIMESTAMP.
-| PDO MySQL session مضبوط على UTC.
-|
-| from = بداية اليوم المختار.
-| to   = بداية اليوم الموالي (exclusive).
-|--------------------------------------------------------------------------
 */
 
 if ($fromDate !== "") {
@@ -111,11 +137,9 @@ if ($fromDate !== "") {
         $utcTimezone
     );
 
-    $fromUtc = $fromLocal->format("Y-m-d H:i:s");
-
     $where[] = "s.created_at >= :from_date";
 
-    $params["from_date"] = $fromUtc;
+    $params["from_date"] = $fromLocal->format("Y-m-d H:i:s");
 }
 
 if ($toDate !== "") {
@@ -127,11 +151,9 @@ if ($toDate !== "") {
 
     $nextDay = $toLocal->modify("+1 day");
 
-    $toUtc = $nextDay->format("Y-m-d H:i:s");
-
     $where[] = "s.created_at < :to_date";
 
-    $params["to_date"] = $toUtc;
+    $params["to_date"] = $nextDay->format("Y-m-d H:i:s");
 }
 
 $whereSQL = implode(" AND ", $where);
@@ -145,11 +167,49 @@ $whereSQL = implode(" AND ", $where);
 $statsSQL = "
     SELECT
         COALESCE(
-            SUM((sd.unit_price - sd.unit_cost) * sd.quantity),
+            SUM(
+                (sd.unit_price - sd.unit_cost)
+                * (sd.quantity - COALESCE(rd.returned_quantity, 0))
+            ),
             0
-        ) AS total_profit,
+        ) AS gross_profit,
 
-        COALESCE(SUM(sd.quantity), 0) AS total_quantity,
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN (sd.unit_price - sd.unit_cost) < 0
+                        THEN 0
+                    WHEN (sd.unit_price - sd.unit_cost) < 100
+                        THEN 10
+                    ELSE 20
+                END
+                * (sd.quantity - COALESCE(rd.returned_quantity, 0))
+            ),
+            0
+        ) AS total_sayyar,
+
+        COALESCE(
+            SUM(
+                (
+                    (sd.unit_price - sd.unit_cost)
+                    -
+                    CASE
+                        WHEN (sd.unit_price - sd.unit_cost) < 0
+                            THEN 0
+                        WHEN (sd.unit_price - sd.unit_cost) < 100
+                            THEN 10
+                        ELSE 20
+                    END
+                )
+                * (sd.quantity - COALESCE(rd.returned_quantity, 0))
+            ),
+            0
+        ) AS net_profit,
+
+        COALESCE(
+            SUM(sd.quantity - COALESCE(rd.returned_quantity, 0)),
+            0
+        ) AS total_quantity,
 
         COUNT(DISTINCT s.id) AS total_sales,
 
@@ -168,6 +228,8 @@ $statsSQL = "
 
     LEFT JOIN users u
         ON u.id = s.user_id
+
+    $returnJoin
 
     WHERE $whereSQL
 ";
@@ -206,11 +268,50 @@ $detailsSQL = "
         pv.color,
         pv.size,
 
-        sd.quantity,
+        sd.quantity AS sold_quantity,
+
+        COALESCE(rd.returned_quantity, 0) AS returned_quantity,
+
+        (
+            sd.quantity - COALESCE(rd.returned_quantity, 0)
+        ) AS remaining_quantity,
+
         sd.unit_price,
         sd.unit_cost,
 
-        (sd.unit_price - sd.unit_cost) * sd.quantity AS profit
+        (
+            (sd.unit_price - sd.unit_cost)
+            *
+            (sd.quantity - COALESCE(rd.returned_quantity, 0))
+        ) AS gross_profit,
+
+        (
+            CASE
+                WHEN (sd.unit_price - sd.unit_cost) < 0
+                    THEN 0
+                WHEN (sd.unit_price - sd.unit_cost) < 100
+                    THEN 10
+                ELSE 20
+            END
+            *
+            (sd.quantity - COALESCE(rd.returned_quantity, 0))
+        ) AS sayyar,
+
+        (
+            (
+                (sd.unit_price - sd.unit_cost)
+                -
+                CASE
+                    WHEN (sd.unit_price - sd.unit_cost) < 0
+                        THEN 0
+                    WHEN (sd.unit_price - sd.unit_cost) < 100
+                        THEN 10
+                    ELSE 20
+                END
+            )
+            *
+            (sd.quantity - COALESCE(rd.returned_quantity, 0))
+        ) AS net_profit
 
     FROM sale_details sd
 
@@ -225,6 +326,8 @@ $detailsSQL = "
 
     LEFT JOIN users u
         ON u.id = s.user_id
+
+    $returnJoin
 
     WHERE $whereSQL
 
@@ -310,7 +413,7 @@ function profitDate($value): string
         }
 
         .page-container {
-            max-width: 1350px;
+            max-width: 1450px;
             margin: 35px auto;
             padding: 0 18px;
         }
@@ -363,9 +466,20 @@ function profitDate($value): string
         }
 
         .stat-box .value {
-            color: #198754;
             font-size: 24px;
             font-weight: 700;
+        }
+
+        .gross-value {
+            color: #198754;
+        }
+
+        .sayyar-value {
+            color: #dc3545;
+        }
+
+        .net-value {
+            color: #6c63ff;
         }
 
         .content-box {
@@ -439,23 +553,19 @@ function profitDate($value): string
             </h2>
 
             <p class="text-muted mb-0">
-
                 <?= $isArabic
-                    ? "تتبع الأرباح المحققة من المبيعات"
-                    : "Suivi des bénéfices réalisés sur les ventes"
+                    ? "الأرباح الصافية بعد المرتجعات وخصم Sayyar"
+                    : "Bénéfices nets après retours et déduction du Sayyar"
                 ?>
-
             </p>
 
         </div>
 
         <a href="index.php" class="back-btn">
-
             <?= $isArabic
                 ? "العودة للوحة التحكم"
                 : "Retour au tableau de bord"
             ?>
-
         </a>
 
     </div>
@@ -465,19 +575,36 @@ function profitDate($value): string
     <div class="stats-grid">
 
         <div class="stat-box">
-
             <h6>
-                <?= $isArabic ? "إجمالي الأرباح" : "Bénéfice total" ?>
+                <?= $isArabic ? "الربح الخام" : "Bénéfice brut" ?>
             </h6>
 
-            <div class="value">
-                <?= profitMoney($stats["total_profit"] ?? 0) ?>
+            <div class="value gross-value">
+                <?= profitMoney($stats["gross_profit"] ?? 0) ?>
             </div>
-
         </div>
 
         <div class="stat-box">
+            <h6>
+                <?= $isArabic ? "إجمالي Sayyar" : "Total Sayyar" ?>
+            </h6>
 
+            <div class="value sayyar-value">
+                <?= profitMoney($stats["total_sayyar"] ?? 0) ?>
+            </div>
+        </div>
+
+        <div class="stat-box">
+            <h6>
+                <?= $isArabic ? "الربح الصافي" : "Bénéfice net" ?>
+            </h6>
+
+            <div class="value net-value">
+                <?= profitMoney($stats["net_profit"] ?? 0) ?>
+            </div>
+        </div>
+
+        <div class="stat-box">
             <h6>
                 <?= $isArabic ? "عدد عمليات البيع" : "Nombre de ventes" ?>
             </h6>
@@ -485,23 +612,19 @@ function profitDate($value): string
             <div class="value">
                 <?= (int)($stats["total_sales"] ?? 0) ?>
             </div>
-
         </div>
 
         <div class="stat-box">
-
             <h6>
-                <?= $isArabic ? "المنتجات المباعة" : "Quantité vendue" ?>
+                <?= $isArabic ? "الكمية المتبقية المباعة" : "Quantité nette vendue" ?>
             </h6>
 
             <div class="value">
                 <?= (int)($stats["total_quantity"] ?? 0) ?>
             </div>
-
         </div>
 
         <div class="stat-box">
-
             <h6>
                 <?= $isArabic ? "تفاصيل المنتجات" : "Lignes de vente" ?>
             </h6>
@@ -509,7 +632,6 @@ function profitDate($value): string
             <div class="value">
                 <?= (int)($stats["total_lines"] ?? 0) ?>
             </div>
-
         </div>
 
     </div>
@@ -522,10 +644,28 @@ function profitDate($value): string
                 <?= $isArabic ? "طريقة الحساب:" : "Calcul :" ?>
             </strong>
 
+            <br>
+
             <?= $isArabic
-                ? "(ثمن البيع - تكلفة الشراء) × الكمية. يتم احتساب الأرباح فقط عندما تكون تكلفة الشراء مسجلة."
-                : "(Prix de vente - coût d'achat) × quantité. Seules les lignes avec un coût d'achat enregistré sont prises en compte."
+                ? "الربح الخام = (ثمن البيع - تكلفة الشراء) × الكمية المتبقية."
+                : "Bénéfice brut = (Prix de vente - coût d'achat) × quantité restante."
             ?>
+
+            <br>
+
+            <?= $isArabic
+                ? "Sayyar للوحدة: 0 DH إذا كان الربح سالباً، 10 DH إذا كان أقل من 100 DH، و20 DH إذا كان 100 DH أو أكثر."
+                : "Sayyar par unité : 0 DH si le bénéfice est négatif, 10 DH s'il est inférieur à 100 DH, et 20 DH à partir de 100 DH."
+            ?>
+
+            <br>
+
+            <strong>
+                <?= $isArabic
+                    ? "الربح الصافي = الربح الخام - Sayyar."
+                    : "Bénéfice net = bénéfice brut - Sayyar."
+                ?>
+            </strong>
 
         </div>
 
@@ -576,16 +716,12 @@ function profitDate($value): string
 
                 <button type="submit"
                         class="btn btn-primary flex-fill">
-
                     <?= $isArabic ? "بحث وتصفية" : "Filtrer" ?>
-
                 </button>
 
                 <a href="total_profit.php"
                    class="btn btn-outline-secondary">
-
                     <?= $isArabic ? "إعادة" : "Réinitialiser" ?>
-
                 </a>
 
             </div>
@@ -603,26 +739,20 @@ function profitDate($value): string
                     <tr>
 
                         <th><?= $isArabic ? "رقم البيع" : "N° vente" ?></th>
-
                         <th><?= $isArabic ? "التاريخ" : "Date" ?></th>
-
                         <th><?= $isArabic ? "البائع" : "Vendeur" ?></th>
-
                         <th><?= $isArabic ? "المنتج" : "Produit" ?></th>
-
                         <th><?= $isArabic ? "الباركود" : "Code-barres" ?></th>
-
                         <th><?= $isArabic ? "اللون" : "Couleur" ?></th>
-
                         <th><?= $isArabic ? "المقاس" : "Taille" ?></th>
-
-                        <th><?= $isArabic ? "الكمية" : "Quantité" ?></th>
-
+                        <th><?= $isArabic ? "المباعة" : "Vendue" ?></th>
+                        <th><?= $isArabic ? "المرتجعة" : "Retournée" ?></th>
+                        <th><?= $isArabic ? "المتبقية" : "Restante" ?></th>
                         <th><?= $isArabic ? "ثمن البيع" : "Prix vente" ?></th>
-
                         <th><?= $isArabic ? "تكلفة الشراء" : "Coût achat" ?></th>
-
-                        <th><?= $isArabic ? "الربح" : "Bénéfice" ?></th>
+                        <th><?= $isArabic ? "الربح الخام" : "Bénéfice brut" ?></th>
+                        <th>Sayyar</th>
+                        <th><?= $isArabic ? "الربح الصافي" : "Bénéfice net" ?></th>
 
                     </tr>
 
@@ -633,16 +763,12 @@ function profitDate($value): string
                 <?php if (empty($details)): ?>
 
                     <tr>
-
-                        <td colspan="11" class="empty-state">
-
+                        <td colspan="15" class="empty-state">
                             <?= $isArabic
                                 ? "لا توجد تفاصيل أرباح مطابقة."
                                 : "Aucun détail de bénéfice trouvé."
                             ?>
-
                         </td>
-
                     </tr>
 
                 <?php else: ?>
@@ -656,7 +782,7 @@ function profitDate($value): string
                             </td>
 
                             <td>
-                                <?= htmlspecialchars(profitDate($item["created_at"])) ?>
+                                <?= htmlspecialchars(profitDate($item["created_at"]), ENT_QUOTES, 'UTF-8') ?>
                             </td>
 
                             <td>
@@ -674,13 +800,10 @@ function profitDate($value): string
                                 </strong>
 
                                 <?php if (!empty($item["brand"])): ?>
-
                                     <br>
-
                                     <small class="text-muted">
                                         <?= htmlspecialchars($item["brand"], ENT_QUOTES, 'UTF-8') ?>
                                     </small>
-
                                 <?php endif; ?>
 
                             </td>
@@ -698,7 +821,15 @@ function profitDate($value): string
                             </td>
 
                             <td>
-                                <?= (int)$item["quantity"] ?>
+                                <?= (int)$item["sold_quantity"] ?>
+                            </td>
+
+                            <td class="text-danger">
+                                <?= (int)$item["returned_quantity"] ?>
+                            </td>
+
+                            <td>
+                                <?= (int)$item["remaining_quantity"] ?>
                             </td>
 
                             <td>
@@ -709,8 +840,16 @@ function profitDate($value): string
                                 <?= profitMoney($item["unit_cost"]) ?>
                             </td>
 
+                            <td>
+                                <?= profitMoney($item["gross_profit"]) ?>
+                            </td>
+
+                            <td class="text-danger">
+                                <?= profitMoney($item["sayyar"]) ?>
+                            </td>
+
                             <td class="profit-value">
-                                <?= profitMoney($item["profit"]) ?>
+                                <?= profitMoney($item["net_profit"]) ?>
                             </td>
 
                         </tr>
@@ -726,12 +865,10 @@ function profitDate($value): string
         </div>
 
         <div class="text-muted small">
-
             <?= $isArabic
                 ? "عدد النتائج: " . count($details)
                 : "Nombre de résultats : " . count($details)
             ?>
-
         </div>
 
     </div>

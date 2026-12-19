@@ -37,8 +37,13 @@ function exportValidDate(string $date): bool
 
 function exportGetDateFilters(): array
 {
-    $from = trim($_GET["from"] ?? "");
-    $to = trim($_GET["to"] ?? "");
+    $from = isset($_GET["from"]) && is_string($_GET["from"])
+        ? trim($_GET["from"])
+        : "";
+
+    $to = isset($_GET["to"]) && is_string($_GET["to"])
+        ? trim($_GET["to"])
+        : "";
 
     if ($from !== "" && !exportValidDate($from)) {
         $from = "";
@@ -48,7 +53,6 @@ function exportGetDateFilters(): array
         $to = "";
     }
 
-    // Si les dates sont inversées, on les échange.
     if ($from !== "" && $to !== "" && $from > $to) {
         [$from, $to] = [$to, $from];
     }
@@ -56,22 +60,38 @@ function exportGetDateFilters(): array
     return [$from, $to];
 }
 
-function exportDateWhere(string $alias, string $from, string $to, array &$params): string
-{
+/**
+ * Dates saisies selon le calendrier marocain,
+ * converties en UTC pour comparer avec created_at.
+ */
+function exportDateWhere(
+    string $alias,
+    string $from,
+    string $to,
+    array &$params
+): string {
     $where = "";
+    $moroccoTimezone = new DateTimeZone("Africa/Casablanca");
+    $utcTimezone = new DateTimeZone("UTC");
 
     if ($from !== "") {
+        $start = new DateTimeImmutable(
+            $from . " 00:00:00",
+            $moroccoTimezone
+        );
+
         $where .= " AND {$alias}.created_at >= ?";
-        $params[] = $from . " 00:00:00";
+        $params[] = $start->setTimezone($utcTimezone)->format("Y-m-d H:i:s");
     }
 
     if ($to !== "") {
-        $end = (new DateTimeImmutable($to, new DateTimeZone("UTC")))
-            ->modify("+1 day")
-            ->format("Y-m-d") . " 00:00:00";
+        $end = (new DateTimeImmutable(
+            $to . " 00:00:00",
+            $moroccoTimezone
+        ))->modify("+1 day");
 
         $where .= " AND {$alias}.created_at < ?";
-        $params[] = $end;
+        $params[] = $end->setTimezone($utcTimezone)->format("Y-m-d H:i:s");
     }
 
     return $where;
@@ -97,7 +117,8 @@ function exportGetStockRows(): array
         FROM products p
         LEFT JOIN categories c ON c.id = p.category_id
         LEFT JOIN product_variants pv
-            ON pv.product_id = p.id AND pv.active = 1
+            ON pv.product_id = p.id
+            AND pv.active = 1
         WHERE p.active = 1
         ORDER BY p.name ASC, pv.id ASC
     ";
@@ -105,6 +126,9 @@ function exportGetStockRows(): array
     return $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 }
 
+/**
+ * Ventes terminées avec quantités retournées et montants remboursés.
+ */
 function exportGetSalesRows(string $from, string $to): array
 {
     global $pdo;
@@ -122,23 +146,66 @@ function exportGetSalesRows(string $from, string $to): array
             pv.sku,
             pv.color,
             pv.size,
-            sd.quantity,
+
+            sd.quantity AS sold_quantity,
+
+            COALESCE(ret.returned_quantity, 0) AS returned_quantity,
+
+            GREATEST(
+                sd.quantity - COALESCE(ret.returned_quantity, 0),
+                0
+            ) AS remaining_quantity,
+
             sd.unit_price,
-            sd.subtotal
+
+            sd.subtotal AS original_subtotal,
+
+            COALESCE(ret.refund_amount, 0) AS refund_amount,
+
+            GREATEST(
+                sd.subtotal - COALESCE(ret.refund_amount, 0),
+                0
+            ) AS net_subtotal
+
         FROM sales s
-        INNER JOIN sale_details sd ON sd.sale_id = s.id
-        INNER JOIN users u ON u.id = s.user_id
-        LEFT JOIN product_variants pv ON pv.id = sd.variant_id
-        LEFT JOIN products p ON p.id = pv.product_id
-        WHERE s.status = 'completed' {$dateWhere}
+
+        INNER JOIN sale_details sd
+            ON sd.sale_id = s.id
+
+        INNER JOIN users u
+            ON u.id = s.user_id
+
+        LEFT JOIN product_variants pv
+            ON pv.id = sd.variant_id
+
+        LEFT JOIN products p
+            ON p.id = pv.product_id
+
+        LEFT JOIN (
+            SELECT
+                rd.sale_detail_id,
+                SUM(rd.quantity) AS returned_quantity,
+                SUM(rd.subtotal) AS refund_amount
+            FROM return_details rd
+            GROUP BY rd.sale_detail_id
+        ) ret ON ret.sale_detail_id = sd.id
+
+        WHERE s.status = 'completed'
+        {$dateWhere}
+
         ORDER BY s.created_at DESC, s.id DESC, sd.id ASC
     ";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
+
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
+/**
+ * Bénéfice net après retours et Sayyar.
+ * Les lignes entièrement retournées ne génèrent aucun bénéfice.
+ */
 function exportGetProfitRows(string $from, string $to): array
 {
     global $pdo;
@@ -156,23 +223,121 @@ function exportGetProfitRows(string $from, string $to): array
             pv.sku,
             pv.color,
             pv.size,
-            sd.quantity,
+
+            sd.quantity AS sold_quantity,
+
+            COALESCE(ret.returned_quantity, 0) AS returned_quantity,
+
+            GREATEST(
+                sd.quantity - COALESCE(ret.returned_quantity, 0),
+                0
+            ) AS remaining_quantity,
+
             sd.unit_price,
             sd.unit_cost,
-            (sd.unit_price - sd.unit_cost) * sd.quantity AS profit
+
+            (
+                (sd.unit_price - sd.unit_cost)
+                * GREATEST(
+                    sd.quantity - COALESCE(ret.returned_quantity, 0),
+                    0
+                )
+            ) AS gross_profit,
+
+            CASE
+                WHEN GREATEST(
+                    sd.quantity - COALESCE(ret.returned_quantity, 0),
+                    0
+                ) <= 0 THEN 0
+
+                WHEN (
+                    (sd.unit_price - sd.unit_cost)
+                    * GREATEST(
+                        sd.quantity - COALESCE(ret.returned_quantity, 0),
+                        0
+                    )
+                ) < 0 THEN 0
+
+                WHEN (
+                    (sd.unit_price - sd.unit_cost)
+                    * GREATEST(
+                        sd.quantity - COALESCE(ret.returned_quantity, 0),
+                        0
+                    )
+                ) < 100 THEN 10
+
+                ELSE 20
+            END AS sayyar,
+
+            (
+                (
+                    (sd.unit_price - sd.unit_cost)
+                    * GREATEST(
+                        sd.quantity - COALESCE(ret.returned_quantity, 0),
+                        0
+                    )
+                )
+                -
+                CASE
+                    WHEN GREATEST(
+                        sd.quantity - COALESCE(ret.returned_quantity, 0),
+                        0
+                    ) <= 0 THEN 0
+
+                    WHEN (
+                        (sd.unit_price - sd.unit_cost)
+                        * GREATEST(
+                            sd.quantity - COALESCE(ret.returned_quantity, 0),
+                            0
+                        )
+                    ) < 0 THEN 0
+
+                    WHEN (
+                        (sd.unit_price - sd.unit_cost)
+                        * GREATEST(
+                            sd.quantity - COALESCE(ret.returned_quantity, 0),
+                            0
+                        )
+                    ) < 100 THEN 10
+
+                    ELSE 20
+                END
+            ) AS net_profit
+
         FROM sales s
-        INNER JOIN sale_details sd ON sd.sale_id = s.id
-        INNER JOIN users u ON u.id = s.user_id
-        LEFT JOIN product_variants pv ON pv.id = sd.variant_id
-        LEFT JOIN products p ON p.id = pv.product_id
+
+        INNER JOIN sale_details sd
+            ON sd.sale_id = s.id
+
+        INNER JOIN users u
+            ON u.id = s.user_id
+
+        LEFT JOIN product_variants pv
+            ON pv.id = sd.variant_id
+
+        LEFT JOIN products p
+            ON p.id = pv.product_id
+
+        LEFT JOIN (
+            SELECT
+                rd.sale_detail_id,
+                SUM(rd.quantity) AS returned_quantity
+            FROM return_details rd
+            GROUP BY rd.sale_detail_id
+        ) ret ON ret.sale_detail_id = sd.id
+
         WHERE s.status = 'completed'
           AND sd.unit_cost IS NOT NULL
-          {$dateWhere}
+          AND sd.quantity > COALESCE(ret.returned_quantity, 0)
+
+        {$dateWhere}
+
         ORDER BY s.created_at DESC, s.id DESC, sd.id ASC
     ";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
+
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
@@ -182,5 +347,7 @@ function exportDateLabel(string $from, string $to): string
         return exportText("Toutes les dates", "جميع التواريخ");
     }
 
-    return ($from !== "" ? $from : "…") . " → " . ($to !== "" ? $to : "…");
+    return ($from !== "" ? $from : "…")
+        . " → "
+        . ($to !== "" ? $to : "…");
 }

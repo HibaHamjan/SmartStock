@@ -7,7 +7,7 @@ requireLogin("../index.php");
 $currentUser = getCurrentUser();
 
 /**
- * الرجوع إلى لوحة التحكم مع رسالة.
+ * Redirect avec message.
  */
 function deleteAllRedirect(string $type, string $message): void
 {
@@ -21,24 +21,18 @@ function deleteAllRedirect(string $type, string $message): void
     exit;
 }
 
-// الطلب خاصو يكون POST فقط.
+// POST uniquement
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
-    deleteAllRedirect(
-        "delete_error",
-        "Invalid request."
-    );
+    deleteAllRedirect("delete_error", "Invalid request.");
 }
 
-// التأكد من وجود المستخدم في الجلسة.
+// Vérification utilisateur
 if (!is_array($currentUser) || empty($currentUser["id"])) {
-    deleteAllRedirect(
-        "delete_error",
-        "User session is invalid."
-    );
+    deleteAllRedirect("delete_error", "User session is invalid.");
 }
 
 // =====================================
-// CSRF PROTECTION
+// CSRF
 // =====================================
 
 $sessionToken = $_SESSION["csrf_token"] ?? "";
@@ -57,14 +51,15 @@ if (
 }
 
 // =====================================
-// CONFIRMATION PHRASE
+// CONFIRMATION
 // =====================================
 
-$confirmation = trim(
-    (string) ($_POST["confirmation"] ?? "")
-);
+$confirmation = $_POST["confirmation"] ?? "";
 
-if ($confirmation !== "SUPPRIMER TOUT") {
+if (
+    !is_string($confirmation)
+    || trim($confirmation) !== "SUPPRIMER TOUT"
+) {
     deleteAllRedirect(
         "delete_error",
         "Confirmation phrase is incorrect."
@@ -72,7 +67,7 @@ if ($confirmation !== "SUPPRIMER TOUT") {
 }
 
 // =====================================
-// VERIFY CURRENT USER PASSWORD
+// PASSWORD
 // =====================================
 
 $password = $_POST["password"] ?? "";
@@ -89,7 +84,7 @@ if (
 }
 
 // =====================================
-// OPTIONAL BACKUP
+// BACKUP OPTIONNEL
 // =====================================
 
 $backupCreated = false;
@@ -138,14 +133,108 @@ $inTransaction = false;
 $innoDbDeletionCommitted = false;
 
 try {
+
     /*
-     * حذف بيانات InnoDB داخل transaction.
-     *
-     * الترتيب مهم بسبب Foreign Keys.
+     * Vérifier les tables nécessaires avant suppression.
+     * Ne jamais supposer qu'une table existe.
      */
+
+    $requiredTables = [
+        "return_details",
+        "returns",
+        "sale_details",
+        "stock_movements",
+        "sales",
+        "product_variants",
+        "products",
+        "categories",
+        "notifications",
+        "app_settings"
+    ];
+
+    $checkStmt = $pdo->prepare("
+        SELECT COUNT(*)
+        FROM information_schema.tables
+        WHERE table_schema = DATABASE()
+          AND table_name = ?
+    ");
+
+    foreach ($requiredTables as $table) {
+        $checkStmt->execute([$table]);
+
+        if ((int)$checkStmt->fetchColumn() !== 1) {
+            throw new RuntimeException(
+                "Required table is missing: " . $table
+            );
+        }
+    }
+
+    /*
+     * Vérifier que les tables transactionnelles
+     * utilisent InnoDB.
+     */
+
+    $engineStmt = $pdo->query("
+        SELECT TABLE_NAME, ENGINE
+        FROM information_schema.tables
+        WHERE table_schema = DATABASE()
+          AND TABLE_NAME IN (
+              'return_details',
+              'returns',
+              'sale_details',
+              'stock_movements',
+              'sales',
+              'product_variants',
+              'products',
+              'categories',
+              'app_settings'
+          )
+    ");
+
+    $engines = [];
+
+    foreach ($engineStmt->fetchAll(PDO::FETCH_ASSOC) as $tableInfo) {
+        $engines[$tableInfo["TABLE_NAME"]] = strtoupper(
+            (string)$tableInfo["ENGINE"]
+        );
+    }
+
+    foreach ($requiredTables as $table) {
+        if ($table === "notifications") {
+            continue;
+        }
+
+        if (($engines[$table] ?? "") !== "INNODB") {
+            throw new RuntimeException(
+                "Unexpected storage engine for table: " . $table
+            );
+        }
+    }
+
+    /*
+     * Vérifier le moteur réel de notifications.
+     */
+
+    $notificationEngine = $engines["notifications"] ?? "";
+
+    if (!in_array($notificationEngine, ["INNODB", "MYISAM"], true)) {
+        throw new RuntimeException(
+            "Unsupported notifications storage engine."
+        );
+    }
+
+    // =====================================
+    // TRANSACTION
+    // =====================================
 
     $pdo->beginTransaction();
     $inTransaction = true;
+
+    // Détails المرتجعات
+    $pdo->exec("DELETE FROM return_details");
+
+    // المرتجعات
+    $pdo->exec("DELETE FROM returns");
 
     // تفاصيل المبيعات
     $pdo->exec("DELETE FROM sale_details");
@@ -165,16 +254,11 @@ try {
     // الفئات
     $pdo->exec("DELETE FROM categories");
 
-    /*
-     * حذف إعدادات التطبيق الأخرى.
-     *
-     * الاحتفاظ بـ shared_password_hash ضروري
-     * للحسابات القديمة التي تستعمل كلمة المرور المشتركة.
-     */
-    $pdo->exec(
-        "DELETE FROM app_settings
-         WHERE setting_key <> 'shared_password_hash'"
-    );
+    // الاحتفاظ بكلمة المرور المشتركة
+    $pdo->exec("
+        DELETE FROM app_settings
+        WHERE setting_key <> 'shared_password_hash'
+    ");
 
     $pdo->commit();
 
@@ -182,19 +266,19 @@ try {
     $innoDbDeletionCommitted = true;
 
     /*
-     * notifications محركها MyISAM.
-     * لا يدعم rollback، لذلك نحذفها بعد commit.
+     * حذف الإشعارات بعد التأكد من محركها.
+     * إذا كانت InnoDB نحذفها في transaction مستقلة.
      */
+
+    $pdo->beginTransaction();
+
     $pdo->exec("DELETE FROM notifications");
 
-    /*
-     * لا نحذف جدول users.
-     * لا نحذف كلمات مرور المستخدمين.
-     * لا نحذف shared_password_hash.
-     */
+    $pdo->commit();
 
     $successMessage = $backupCreated
-        ? "All application data was deleted successfully. Backup: " . $backupFilename
+        ? "All application data was deleted successfully. Backup: "
+            . ($backupFilename ?? "Created")
         : "All application data was deleted successfully.";
 
     deleteAllRedirect(
@@ -204,10 +288,7 @@ try {
 
 } catch (Throwable $e) {
 
-    if (
-        $inTransaction
-        && $pdo->inTransaction()
-    ) {
+    if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
 
@@ -219,12 +300,12 @@ try {
     if ($innoDbDeletionCommitted) {
         deleteAllRedirect(
             "delete_error",
-            "Some data may already have been deleted. Restore the backup if needed and check the database."
+            "Application data was deleted but notification cleanup failed. Check the database."
         );
     }
 
     deleteAllRedirect(
         "delete_error",
-        "Deletion failed. No InnoDB changes were committed."
+        "Deletion failed. InnoDB changes were rolled back."
     );
 }

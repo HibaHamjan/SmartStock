@@ -8,7 +8,7 @@ requireLogin("../index.php");
 $currentUser = getCurrentUser();
 
 // =====================================
-// CSRF PROTECTION
+// CSRF
 // =====================================
 
 if (empty($_SESSION["csrf_token"])) {
@@ -17,72 +17,113 @@ if (empty($_SESSION["csrf_token"])) {
 
 $csrfToken = $_SESSION["csrf_token"];
 
-// تحميل الإشعارات
+// =====================================
+// NOTIFICATIONS
+// =====================================
+
 require_once __DIR__ . "/../includes/notifications.php";
 
 // =====================================
-// إعداد التوقيت: المغرب UTC+0
+// TIMEZONE: MOROCCO
 // =====================================
 
-date_default_timezone_set("UTC");
-
+$moroccoTimezone = new DateTimeZone("Africa/Casablanca");
 $utcTimezone = new DateTimeZone("UTC");
 
-$nowUtc = new DateTimeImmutable("now", $utcTimezone);
+$nowLocal = new DateTimeImmutable("now", $moroccoTimezone);
 
-$todayLocalDate = $nowUtc->format("Y-m-d");
-$currentMonth = $nowUtc->format("Y-m");
+$todayLocalDate = $nowLocal->format("Y-m-d");
+$currentMonth = $nowLocal->format("Y-m");
 
-$todayStart = $nowUtc->setTime(0, 0, 0);
-$todayEnd = $todayStart->modify("+1 day");
+$todayStartLocal = $nowLocal->setTime(0, 0, 0);
+$todayEndLocal = $todayStartLocal->modify("+1 day");
 
-$todayStartUtc = $todayStart->format("Y-m-d H:i:s");
-$todayEndUtc = $todayEnd->format("Y-m-d H:i:s");
+$todayStartUtc = $todayStartLocal
+    ->setTimezone($utcTimezone)
+    ->format("Y-m-d H:i:s");
 
-// =====================================
-// الإحصائيات العامة
-// =====================================
+$todayEndUtc = $todayEndLocal
+    ->setTimezone($utcTimezone)
+    ->format("Y-m-d H:i:s");
 
-// عدد المنتجات النشيطة
-$totalProducts = (int) $pdo->query(
-    "SELECT COUNT(*)
-     FROM products
-     WHERE active = 1"
-)->fetchColumn();
+// الشهر الحالي حسب توقيت المغرب
+$monthStartLocal = $nowLocal->modify("first day of this month")
+    ->setTime(0, 0, 0);
 
-// مجموع الكمية في المخزون
-$totalStock = (int) $pdo->query(
-    "SELECT COALESCE(SUM(quantity), 0)
-     FROM product_variants
-     WHERE active = 1"
-)->fetchColumn();
+$monthEndLocal = $monthStartLocal->modify("+1 month");
 
-// مجموع المبيعات المكتملة
-$totalSales = (float) $pdo->query(
-    "SELECT COALESCE(SUM(total), 0)
-     FROM sales
-     WHERE status = 'completed'"
-)->fetchColumn();
+$monthStartUtc = $monthStartLocal
+    ->setTimezone($utcTimezone)
+    ->format("Y-m-d H:i:s");
 
-// عدد المنتجات ذات المخزون المنخفض
-$lowStock = (int) $pdo->query(
-    "SELECT COUNT(*)
-     FROM product_variants
-     WHERE active = 1
-       AND quantity <= min_stock"
-)->fetchColumn();
+$monthEndUtc = $monthEndLocal
+    ->setTimezone($utcTimezone)
+    ->format("Y-m-d H:i:s");
 
 // =====================================
-// مبيعات اليوم
+// TOTAL ACTIVE PRODUCTS
 // =====================================
 
-$stmt = $pdo->prepare(
-    "SELECT COALESCE(SUM(total), 0)
-     FROM sales
-     WHERE status = 'completed'
-       AND created_at >= ?
-       AND created_at < ?"
-);
+$totalProducts = (int) $pdo->query("
+    SELECT COUNT(*)
+    FROM products
+    WHERE active = 1
+")->fetchColumn();
+
+// =====================================
+// LOW STOCK
+// =====================================
+
+$lowStock = (int) $pdo->query("
+    SELECT COUNT(*)
+    FROM product_variants pv
+    INNER JOIN products p ON p.id = pv.product_id
+    WHERE pv.active = 1
+      AND p.active = 1
+      AND pv.quantity <= pv.min_stock
+")->fetchColumn();
+
+// =====================================
+// TOTAL SALES AFTER RETURNS
+// =====================================
+
+$totalSales = (float) $pdo->query("
+    SELECT COALESCE(
+        SUM(s.total - COALESCE(r.total_refund, 0)),
+        0
+    )
+    FROM sales s
+    LEFT JOIN (
+        SELECT
+            sale_id,
+            SUM(total_refund) AS total_refund
+        FROM returns
+        GROUP BY sale_id
+    ) r ON r.sale_id = s.id
+    WHERE s.status = 'completed'
+")->fetchColumn();
+
+// =====================================
+// TODAY SALES AFTER RETURNS
+// =====================================
+
+$stmt = $pdo->prepare("
+    SELECT COALESCE(
+        SUM(s.total - COALESCE(r.total_refund, 0)),
+        0
+    )
+    FROM sales s
+    LEFT JOIN (
+        SELECT
+            sale_id,
+            SUM(total_refund) AS total_refund
+        FROM returns
+        GROUP BY sale_id
+    ) r ON r.sale_id = s.id
+    WHERE s.status = 'completed'
+      AND s.created_at >= ?
+      AND s.created_at < ?
+");
 
 $stmt->execute([
     $todayStartUtc,
@@ -92,177 +133,56 @@ $stmt->execute([
 $todaySales = (float) $stmt->fetchColumn();
 
 // =====================================
-// الربح الإجمالي
+// SELLER RANKING
+// CURRENT MONTH - NET SALES
 // =====================================
 
-$totalProfit = (float) $pdo->query(
-    "SELECT COALESCE(
-        SUM((sd.unit_price - sd.unit_cost) * sd.quantity),
-        0
-     )
-     FROM sale_details sd
-     INNER JOIN sales s ON s.id = sd.sale_id
-     WHERE s.status = 'completed'
-       AND sd.unit_cost IS NOT NULL"
-)->fetchColumn();
-
-// =====================================
-// ربح اليوم
-// =====================================
-
-$stmt = $pdo->prepare(
-    "SELECT COALESCE(
-        SUM((sd.unit_price - sd.unit_cost) * sd.quantity),
-        0
-     )
-     FROM sale_details sd
-     INNER JOIN sales s ON s.id = sd.sale_id
-     WHERE s.status = 'completed'
-       AND s.created_at >= ?
-       AND s.created_at < ?
-       AND sd.unit_cost IS NOT NULL"
-);
-
-$stmt->execute([
-    $todayStartUtc,
-    $todayEndUtc
-]);
-
-$todayProfit = (float) $stmt->fetchColumn();
-
-// =====================================
-// إحصائيات الشهر وترتيب البائعين
-// =====================================
-
-$selectedMonth = trim($_GET["month"] ?? $currentMonth);
-
-if (!preg_match('/^\d{4}-\d{2}$/', $selectedMonth)) {
-    $selectedMonth = $currentMonth;
-}
-
-[$year, $month] = array_map(
-    "intval",
-    explode("-", $selectedMonth)
-);
-
-if (!checkdate($month, 1, $year)) {
-    $selectedMonth = $currentMonth;
-
-    [$year, $month] = array_map(
-        "intval",
-        explode("-", $selectedMonth)
-    );
-}
-
-// بداية الشهر UTC
-$monthStartDate = new DateTimeImmutable(
-    sprintf("%04d-%02d-01 00:00:00", $year, $month),
-    $utcTimezone
-);
-
-// بداية الشهر الموالي
-$monthEndDate = $monthStartDate->modify("+1 month");
-
-$monthStart = $monthStartDate->format("Y-m-d H:i:s");
-$monthEnd = $monthEndDate->format("Y-m-d H:i:s");
-
-// =====================================
-// مبيعات الشهر
-// =====================================
-
-$stmt = $pdo->prepare(
-    "SELECT COALESCE(SUM(total), 0)
-     FROM sales
-     WHERE status = 'completed'
-       AND created_at >= ?
-       AND created_at < ?"
-);
-
-$stmt->execute([
-    $monthStart,
-    $monthEnd
-]);
-
-$monthlySales = (float) $stmt->fetchColumn();
-
-// =====================================
-// أرباح الشهر
-// =====================================
-
-$stmt = $pdo->prepare(
-    "SELECT COALESCE(
-        SUM((sd.unit_price - sd.unit_cost) * sd.quantity),
-        0
-     )
-     FROM sale_details sd
-     INNER JOIN sales s ON s.id = sd.sale_id
-     WHERE s.status = 'completed'
-       AND s.created_at >= ?
-       AND s.created_at < ?
-       AND sd.unit_cost IS NOT NULL"
-);
-
-$stmt->execute([
-    $monthStart,
-    $monthEnd
-]);
-
-$monthlyProfit = (float) $stmt->fetchColumn();
-
-// =====================================
-// ترتيب البائعين
-// =====================================
-
-$stmt = $pdo->prepare(
-    "SELECT
+$stmt = $pdo->prepare("
+    SELECT
         u.id,
         u.full_name,
         COALESCE(ss.total_sales, 0) AS total_sales,
-        COALESCE(ss.sales_count, 0) AS sales_count,
-        COALESCE(sp.total_profit, 0) AS total_profit
+        COALESCE(ss.sales_count, 0) AS sales_count
 
-     FROM users u
+    FROM users u
 
-     LEFT JOIN (
-         SELECT
-             user_id,
-             SUM(total) AS total_sales,
-             COUNT(*) AS sales_count
-         FROM sales
-         WHERE status = 'completed'
-           AND created_at >= ?
-           AND created_at < ?
-         GROUP BY user_id
-     ) ss ON ss.user_id = u.id
+    LEFT JOIN (
+        SELECT
+            s.user_id,
+            SUM(
+                s.total - COALESCE(r.total_refund, 0)
+            ) AS total_sales,
+            COUNT(*) AS sales_count
 
-     LEFT JOIN (
-         SELECT
-             s.user_id,
-             SUM(
-                 (sd.unit_price - sd.unit_cost) * sd.quantity
-             ) AS total_profit
-         FROM sales s
-         INNER JOIN sale_details sd ON sd.sale_id = s.id
-         WHERE s.status = 'completed'
-           AND s.created_at >= ?
-           AND s.created_at < ?
-           AND sd.unit_cost IS NOT NULL
-         GROUP BY s.user_id
-     ) sp ON sp.user_id = u.id
+        FROM sales s
 
-     WHERE u.active = 1
+        LEFT JOIN (
+            SELECT
+                sale_id,
+                SUM(total_refund) AS total_refund
+            FROM returns
+            GROUP BY sale_id
+        ) r ON r.sale_id = s.id
 
-     ORDER BY
-         total_sales DESC,
-         sales_count DESC,
-         u.full_name ASC"
-);
+        WHERE s.status = 'completed'
+          AND s.created_at >= ?
+          AND s.created_at < ?
+
+        GROUP BY s.user_id
+
+    ) ss ON ss.user_id = u.id
+
+    WHERE u.active = 1
+
+    ORDER BY
+        total_sales DESC,
+        sales_count DESC,
+        u.full_name ASC
+");
 
 $stmt->execute([
-    $monthStart,
-    $monthEnd,
-    $monthStart,
-    $monthEnd
+    $monthStartUtc,
+    $monthEndUtc
 ]);
 
 $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -270,7 +190,8 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <!DOCTYPE html>
-<html lang="<?= htmlspecialchars($lang) ?>" dir="<?= $direction ?>">
+<html lang="<?= htmlspecialchars($lang, ENT_QUOTES, "UTF-8") ?>"
+      dir="<?= htmlspecialchars($direction, ENT_QUOTES, "UTF-8") ?>">
 
 <head>
 
@@ -303,10 +224,6 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             margin-bottom: 30px;
         }
 
-        .dashboard-header h1 {
-            margin-bottom: 8px;
-        }
-
         .user-info {
             color: #777;
             font-size: 14px;
@@ -319,7 +236,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             align-items: center;
         }
 
-        .dashboard-actions a {
+        .dashboard-actions > a {
             padding: 10px 16px;
             border-radius: 9px;
             text-decoration: none;
@@ -331,7 +248,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             background: #dc3545;
         }
 
-        /* Notifications */
+        /* NOTIFICATIONS */
 
         .notification-wrapper {
             position: relative;
@@ -436,72 +353,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             left: -7px;
         }
 
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-            gap: 18px;
-        }
-
-        .stat-card {
-            background: white;
-            padding: 24px;
-            border-radius: 14px;
-            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
-        }
-
-        .stat-card-link {
-            display: block;
-            text-decoration: none;
-            color: inherit;
-            cursor: pointer;
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
-        }
-
-        .stat-card-link:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 8px 22px rgba(0,0,0,0.10);
-            color: inherit;
-        }
-
-        .stat-card-link:focus-visible {
-            outline: 3px solid #6c63ff;
-            outline-offset: 3px;
-        }
-
-        .stat-card-hint {
-            color: #6c63ff;
-            font-size: 12px;
-            font-weight: 600;
-            margin-top: 12px;
-        }
-
-        .stat-card h3 {
-            color: #777;
-            font-size: 14px;
-            margin-bottom: 12px;
-        }
-
-        .stat-card .number {
-            font-size: 27px;
-            font-weight: bold;
-            color: #6c63ff;
-            overflow-wrap: anywhere;
-        }
-
-        .stat-card.profit-card .number {
-            color: #198754;
-        }
-
-        .profit-note {
-            color: #777;
-            font-size: 12px;
-            margin-top: 8px;
-        }
-
-        .dashboard-welcome {
-            color: #777;
-            margin-bottom: 25px;
-        }
+        /* MENU */
 
         .main-menu {
             background: white;
@@ -540,7 +392,67 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             color: white;
         }
 
-        /* EXPORT SECTION */
+        /* STATISTICS */
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 18px;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 24px;
+            border-radius: 14px;
+            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
+        }
+
+        .stat-card-link {
+            display: block;
+            text-decoration: none;
+            color: inherit;
+            cursor: pointer;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .stat-card-link:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 22px rgba(0,0,0,0.10);
+            color: inherit;
+        }
+
+        .stat-card-link:focus-visible {
+            outline: 3px solid #6c63ff;
+            outline-offset: 3px;
+        }
+
+        .stat-card h3 {
+            color: #dc3545;
+            font-size: 14px;
+            margin-bottom: 12px;
+            font-weight: 700;
+        }
+
+        .stat-card .number {
+            font-size: 27px;
+            font-weight: bold;
+            color: #6c63ff;
+            overflow-wrap: anywhere;
+        }
+
+        .stat-card-hint {
+            color: #6c63ff;
+            font-size: 12px;
+            font-weight: 600;
+            margin-top: 12px;
+        }
+
+        .dashboard-welcome {
+            color: #777;
+            margin-bottom: 25px;
+        }
+
+        /* EXPORT */
 
         .export-section {
             background: white;
@@ -628,6 +540,16 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             margin-bottom: 0;
         }
 
+        /* SCANNER */
+
+        .scan-section {
+            background: white;
+            padding: 20px;
+            border-radius: 14px;
+            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
+            margin-bottom: 28px;
+        }
+
         .dashboard-scan-button {
             display: inline-flex;
             align-items: center;
@@ -649,80 +571,10 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             transform: translateY(-2px);
         }
 
-        .scan-section {
-            background: white;
-            padding: 20px;
-            border-radius: 14px;
-            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
-            margin-bottom: 28px;
-        }
-
-        .monthly-section {
-            margin-top: 35px;
-        }
-
-        .monthly-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 15px;
-            margin-bottom: 20px;
-        }
-
-        .month-filter {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-
-        .month-filter input {
-            border: 1px solid #ddd;
-            border-radius: 9px;
-            padding: 9px 12px;
-        }
-
-        .month-filter button {
-            border: none;
-            border-radius: 9px;
-            background: #6c63ff;
-            color: white;
-            padding: 10px 16px;
-        }
-
-        .monthly-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 18px;
-            margin-bottom: 28px;
-        }
-
-        .monthly-card {
-            background: white;
-            padding: 24px;
-            border-radius: 14px;
-            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
-        }
-
-        .monthly-card h3 {
-            color: #777;
-            font-size: 14px;
-            margin-bottom: 12px;
-        }
-
-        .monthly-card .number {
-            color: #6c63ff;
-            font-size: 27px;
-            font-weight: bold;
-            overflow-wrap: anywhere;
-        }
-
-        .monthly-card.profit .number {
-            color: #198754;
-        }
+        /* SELLER RANKING */
 
         .seller-ranking {
+            margin-top: 35px;
             background: white;
             padding: 22px;
             border-radius: 14px;
@@ -732,7 +584,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
         .seller-ranking h3 {
             font-size: 18px;
             font-weight: bold;
-            margin-bottom: 20px;
+            margin-bottom: 12px;
         }
 
         .seller-row {
@@ -796,14 +648,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             padding: 25px 10px;
         }
 
-        [dir="rtl"] .dashboard-actions,
-        [dir="rtl"] .menu-links {
-            direction: rtl;
-        }
-
-        /* =====================================
-           ADVANCED SETTINGS - DELETE ALL DATA
-        ===================================== */
+        /* DELETE ALL DATA */
 
         .danger-tools {
             margin-top: 35px;
@@ -880,6 +725,11 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             color: #842029;
         }
 
+        [dir="rtl"] .dashboard-actions,
+        [dir="rtl"] .menu-links {
+            direction: rtl;
+        }
+
         @media(max-width: 600px) {
 
             .dashboard-container {
@@ -924,16 +774,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 <div class="dashboard-container">
 
-    <!-- رسائل الحذف -->
+    <!-- DELETE MESSAGES -->
 
     <?php if (isset($_GET["delete_success"])): ?>
 
         <div class="delete-alert success">
-            <?= htmlspecialchars(
-                $_GET["delete_success"],
-                ENT_QUOTES,
-                "UTF-8"
-            ) ?>
+            <?= htmlspecialchars($_GET["delete_success"], ENT_QUOTES, "UTF-8") ?>
         </div>
 
     <?php endif; ?>
@@ -941,11 +787,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <?php if (isset($_GET["delete_error"])): ?>
 
         <div class="delete-alert error">
-            <?= htmlspecialchars(
-                $_GET["delete_error"],
-                ENT_QUOTES,
-                "UTF-8"
-            ) ?>
+            <?= htmlspecialchars($_GET["delete_error"], ENT_QUOTES, "UTF-8") ?>
         </div>
 
     <?php endif; ?>
@@ -990,14 +832,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     aria-label="Notifications"
                     aria-expanded="false"
                 >
+
                     🔔
 
                     <?php if ($unreadNotifications > 0): ?>
 
-                        <span
-                            class="notification-badge"
-                            id="notificationBadge"
-                        >
+                        <span class="notification-badge" id="notificationBadge">
                             <?= $unreadNotifications ?>
                         </span>
 
@@ -1005,10 +845,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                 </button>
 
-                <div
-                    class="notification-dropdown"
-                    id="notificationDropdown"
-                >
+                <div class="notification-dropdown" id="notificationDropdown">
 
                     <div class="notification-heading">
 
@@ -1108,7 +945,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     </header>
 
-    <!-- MENU PRINCIPAL -->
+    <!-- MAIN MENU -->
 
     <nav class="main-menu">
 
@@ -1147,6 +984,10 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <?= $lang === "ar" ? "سجل المبيعات" : "Historique ventes" ?>
             </a>
 
+            <a href="sales.php">
+                <?= $lang === "ar" ? "تقارير المبيعات" : "Rapports des ventes" ?>
+            </a>
+
             <a href="../stock/history.php">
                 <?= $lang === "ar" ? "سجل المخزون" : "Historique stock" ?>
             </a>
@@ -1171,10 +1012,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
         </h3>
 
         <p class="export-description">
+
             <?= $lang === "ar"
                 ? "حمّل تقارير المخزون والمبيعات والأرباح بصيغ Excel أو PDF."
                 : "Téléchargez les rapports du stock, des ventes et des bénéfices en Excel ou PDF."
             ?>
+
         </p>
 
         <div class="export-filters">
@@ -1209,10 +1052,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 class="export-excel"
             >
                 📊
-                <?= $lang === "ar"
-                    ? "تحميل Excel"
-                    : "Télécharger Excel"
-                ?>
+                <?= $lang === "ar" ? "تحميل Excel" : "Télécharger Excel" ?>
             </a>
 
             <a
@@ -1220,10 +1060,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 class="export-pdf export-link"
             >
                 📦
-                <?= $lang === "ar"
-                    ? "المخزون PDF"
-                    : "Stock PDF"
-                ?>
+                <?= $lang === "ar" ? "المخزون PDF" : "Stock PDF" ?>
             </a>
 
             <a
@@ -1231,10 +1068,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 class="export-pdf export-link"
             >
                 🧾
-                <?= $lang === "ar"
-                    ? "المبيعات PDF"
-                    : "Ventes PDF"
-                ?>
+                <?= $lang === "ar" ? "المبيعات PDF" : "Ventes PDF" ?>
             </a>
 
             <a
@@ -1242,19 +1076,18 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 class="export-pdf export-link"
             >
                 💰
-                <?= $lang === "ar"
-                    ? "الأرباح PDF"
-                    : "Bénéfices PDF"
-                ?>
+                <?= $lang === "ar" ? "الأرباح PDF" : "Bénéfices PDF" ?>
             </a>
 
         </div>
 
         <p class="export-note">
+
             <?= $lang === "ar"
-                ? "ملاحظة: اختيار الفترة يؤثر على تقارير المبيعات والأرباح. تقرير المخزون يعرض الحالة الحالية."
-                : "Remarque : la période filtre les ventes et les bénéfices. Le rapport du stock affiche l'état actuel."
+                ? "اختيار الفترة يؤثر على تقارير المبيعات والأرباح. تقرير المخزون يعرض الحالة الحالية."
+                : "La période filtre les ventes et les bénéfices. Le rapport du stock affiche l'état actuel."
             ?>
+
         </p>
 
     </section>
@@ -1275,8 +1108,8 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <p class="text-muted">
 
             <?= $lang === "ar"
-                ? "امسح باركود المنتج لإضافته مباشرة إلى سلة البيع."
-                : "Scanne le code-barres pour ajouter directement le produit au panier."
+                ? "امسح باركود المنتج للانتقال إلى صفحة البيع واختيار المنتج."
+                : "Scannez le code-barres pour accéder à la page de vente et choisir le produit."
             ?>
 
         </p>
@@ -1290,10 +1123,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <span style="font-size:23px;">&#128247;</span>
 
             <span>
-                <?= $lang === "ar"
-                    ? "افتح الكاميرا"
-                    : "Ouvrir la caméra"
-                ?>
+                <?= $lang === "ar" ? "افتح الكاميرا" : "Ouvrir la caméra" ?>
             </span>
 
         </button>
@@ -1315,11 +1145,11 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     </p>
 
-    <!-- STATISTIQUES GÉNÉRALES -->
+    <!-- GENERAL STATISTICS -->
 
     <div class="stats-grid">
 
-        <a href="products.php" class="stat-card stat-card-link">
+        <a href="../products/index.php" class="stat-card stat-card-link">
 
             <h3><?= t("available_products") ?></h3>
 
@@ -1328,28 +1158,15 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </div>
 
             <div class="stat-card-hint">
+
                 <?= $lang === "ar"
                     ? "عرض تفاصيل المنتجات ←"
                     : "Voir les détails des produits →"
                 ?>
+
             </div>
 
         </a>
-
-        <div class="stat-card">
-
-            <h3>
-                <?= $lang === "ar"
-                    ? "الكمية في المخزون"
-                    : "Quantité en stock"
-                ?>
-            </h3>
-
-            <div class="number">
-                <?= $totalStock ?>
-            </div>
-
-        </div>
 
         <a href="sales.php" class="stat-card stat-card-link">
 
@@ -1360,10 +1177,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </div>
 
             <div class="stat-card-hint">
+
                 <?= $lang === "ar"
-                    ? "عرض تفاصيل المبيعات ←"
-                    : "Voir les détails des ventes →"
+                    ? "المبلغ بعد خصم المرتجعات - عرض التفاصيل ←"
+                    : "Montant après retours - Voir les détails →"
                 ?>
+
             </div>
 
         </a>
@@ -1377,10 +1196,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </div>
 
             <div class="stat-card-hint">
+
                 <?= $lang === "ar"
                     ? "عرض تفاصيل المخزون المنخفض ←"
                     : "Voir les détails du stock faible →"
                 ?>
+
             </div>
 
         </a>
@@ -1388,10 +1209,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <a href="today_sales.php" class="stat-card stat-card-link">
 
             <h3>
+
                 <?= $lang === "ar"
                     ? "مبيعات اليوم"
                     : "Ventes du jour"
                 ?>
+
             </h3>
 
             <div class="number">
@@ -1399,271 +1222,156 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </div>
 
             <div class="stat-card-hint">
+
                 <?= $lang === "ar"
-                    ? "عرض تفاصيل مبيعات اليوم ←"
-                    : "Voir les détails des ventes du jour →"
+                    ? "المبلغ بعد خصم مرتجعات اليوم - التفاصيل ←"
+                    : "Après retours du jour - Voir les détails →"
                 ?>
-            </div>
 
-        </a>
-
-        <a href="total_profit.php" class="stat-card stat-card-link profit-card">
-
-            <h3>
-                <?= $lang === "ar"
-                    ? "الربح الإجمالي"
-                    : "Bénéfice total"
-                ?>
-            </h3>
-
-            <div class="number">
-                <?= number_format($totalProfit, 2, ",", " ") ?> DH
-            </div>
-
-            <div class="profit-note">
-                <?= $lang === "ar"
-                    ? "حسب تكلفة الشراء المسجلة"
-                    : "Selon les coûts d'achat enregistrés"
-                ?>
-            </div>
-
-            <div class="stat-card-hint">
-                <?= $lang === "ar"
-                    ? "عرض تفاصيل الأرباح ←"
-                    : "Voir les détails des bénéfices →"
-                ?>
-            </div>
-
-        </a>
-
-        <a
-            href="total_profit.php?from=<?= htmlspecialchars($todayLocalDate, ENT_QUOTES, 'UTF-8') ?>&to=<?= htmlspecialchars($todayLocalDate, ENT_QUOTES, 'UTF-8') ?>"
-            class="stat-card stat-card-link profit-card"
-        >
-
-            <h3>
-                <?= $lang === "ar"
-                    ? "ربح اليوم"
-                    : "Bénéfice du jour"
-                ?>
-            </h3>
-
-            <div class="number">
-                <?= number_format($todayProfit, 2, ",", " ") ?> DH
-            </div>
-
-            <div class="stat-card-hint">
-                <?= $lang === "ar"
-                    ? "عرض تفاصيل أرباح اليوم ←"
-                    : "Voir les détails du bénéfice du jour →"
-                ?>
             </div>
 
         </a>
 
     </div>
 
-    <!-- MONTHLY STATISTICS -->
+    <!-- SELLER RANKING -->
 
-    <section class="monthly-section">
+    <section class="seller-ranking">
 
-        <div class="monthly-header">
+        <h3>
 
-            <div>
+            <?= $lang === "ar"
+                ? "ترتيب البائعين"
+                : "Classement des vendeurs"
+            ?>
 
-                <h2>
-                    <?= $lang === "ar"
-                        ? "الإحصائيات الشهرية"
-                        : "Statistiques mensuelles"
-                    ?>
-                </h2>
+        </h3>
 
-                <p class="text-muted mb-0">
-                    <?= $lang === "ar"
-                        ? "تابع المبيعات والأرباح حسب الشهر."
-                        : "Suivez les ventes et les bénéfices par mois."
-                    ?>
-                </p>
+        <p class="text-muted small">
 
-            </div>
+            <?= $lang === "ar"
+                ? "الترتيب حسب صافي المبيعات المكتملة خلال الشهر الحالي، بعد خصم المرتجعات."
+                : "Classement selon les ventes nettes du mois actuel, après déduction des retours."
+            ?>
 
-            <form method="GET" class="month-filter">
+        </p>
 
-                <input
-                    type="month"
-                    name="month"
-                    value="<?= htmlspecialchars($selectedMonth, ENT_QUOTES, 'UTF-8') ?>"
-                    required
-                >
+        <?php if (empty($sellerRanking)): ?>
 
-                <button type="submit">
-                    <?= $lang === "ar" ? "عرض" : "Afficher" ?>
-                </button>
+            <div class="empty-ranking">
 
-            </form>
-
-        </div>
-
-        <div class="monthly-grid">
-
-            <div class="monthly-card">
-
-                <h3>
-                    <?= $lang === "ar"
-                        ? "مبيعات الشهر"
-                        : "Ventes du mois"
-                    ?>
-                </h3>
-
-                <div class="number">
-                    <?= number_format($monthlySales, 2, ",", " ") ?> DH
-                </div>
-
-            </div>
-
-            <div class="monthly-card profit">
-
-                <h3>
-                    <?= $lang === "ar"
-                        ? "أرباح الشهر"
-                        : "Bénéfices du mois"
-                    ?>
-                </h3>
-
-                <div class="number">
-                    <?= number_format($monthlyProfit, 2, ",", " ") ?> DH
-                </div>
-
-            </div>
-
-        </div>
-
-        <!-- SELLER RANKING -->
-
-        <div class="seller-ranking">
-
-            <h3>
                 <?= $lang === "ar"
-                    ? "ترتيب البائعين"
-                    : "Classement des vendeurs"
+                    ? "لا يوجد مستخدمون نشطون."
+                    : "Aucun utilisateur actif."
                 ?>
-            </h3>
 
-            <p class="text-muted small">
-                <?= $lang === "ar"
-                    ? "الترتيب حسب مجموع المبيعات المكتملة خلال الشهر المختار."
-                    : "Classement selon le total des ventes terminées du mois sélectionné."
-                ?>
-            </p>
+            </div>
 
-            <?php if (empty($sellerRanking)): ?>
+        <?php else: ?>
 
-                <div class="empty-ranking">
-                    <?= $lang === "ar"
-                        ? "لا يوجد مستخدمون نشطون."
-                        : "Aucun utilisateur actif."
-                    ?>
-                </div>
+            <?php foreach ($sellerRanking as $index => $seller): ?>
 
-            <?php else: ?>
+                <div class="seller-row">
 
-                <?php foreach ($sellerRanking as $index => $seller): ?>
+                    <div class="seller-info">
 
-                    <div class="seller-row">
-
-                        <div class="seller-info">
-
-                            <div class="seller-position">
-                                <?= $index + 1 ?>
-                            </div>
-
-                            <div>
-
-                                <a
-                                    class="seller-name"
-                                    href="seller_details.php?user_id=<?= (int) $seller["id"] ?>&month=<?= urlencode($selectedMonth) ?>"
-                                >
-                                    <?= htmlspecialchars(
-                                        $seller["full_name"],
-                                        ENT_QUOTES,
-                                        "UTF-8"
-                                    ) ?>
-                                </a>
-
-                                <div class="seller-count">
-
-                                    <?= $lang === "ar"
-                                        ? "عدد المبيعات: "
-                                        : "Nombre de ventes : "
-                                    ?>
-
-                                    <?= (int) $seller["sales_count"] ?>
-
-                                </div>
-
-                            </div>
-
+                        <div class="seller-position">
+                            <?= $index + 1 ?>
                         </div>
 
-                        <div class="seller-amount">
+                        <div>
 
-                            <?= number_format(
-                                (float) $seller["total_sales"],
-                                2,
-                                ",",
-                                " "
-                            ) ?>
+                            <a
+                                class="seller-name"
+                                href="seller_details.php?user_id=<?= (int) $seller["id"] ?>&month=<?= urlencode($currentMonth) ?>"
+                            >
+                                <?= htmlspecialchars(
+                                    $seller["full_name"],
+                                    ENT_QUOTES,
+                                    "UTF-8"
+                                ) ?>
+                            </a>
 
-                            DH
+                            <div class="seller-count">
+
+                                <?= $lang === "ar"
+                                    ? "عدد المبيعات: "
+                                    : "Nombre de ventes : "
+                                ?>
+
+                                <?= (int) $seller["sales_count"] ?>
+
+                            </div>
 
                         </div>
 
                     </div>
 
-                <?php endforeach; ?>
+                    <div class="seller-amount">
 
-            <?php endif; ?>
+                        <?= number_format(
+                            (float) $seller["total_sales"],
+                            2,
+                            ",",
+                            " "
+                        ) ?>
 
-        </div>
+                        DH
+
+                    </div>
+
+                </div>
+
+            <?php endforeach; ?>
+
+        <?php endif; ?>
 
     </section>
 
-    <!-- =====================================
-         ADVANCED SETTINGS
-    ===================================== -->
+    <!-- ADVANCED SETTINGS -->
 
     <details class="danger-tools">
 
         <summary>
+
             ⚙️
+
             <?= $lang === "ar"
                 ? "الإعدادات المتقدمة"
                 : "Paramètres avancés"
             ?>
+
         </summary>
 
         <div class="danger-tools-content">
 
             <h4>
+
                 🗑️
+
                 <?= $lang === "ar"
                     ? "حذف جميع بيانات التطبيق"
                     : "Supprimer toutes les données"
                 ?>
+
             </h4>
 
             <p>
+
                 <?= $lang === "ar"
                     ? "هذا الإجراء سيحذف المنتجات والفئات والمخزون والمبيعات والسجلات والإشعارات والإعدادات الأخرى. حسابات المستخدمين وكلمات مرورهم ستبقى محفوظة."
                     : "Cette action supprimera les produits, catégories, stocks, ventes, historiques, notifications et autres paramètres. Les comptes utilisateurs et leurs mots de passe seront conservés."
                 ?>
+
             </p>
 
             <div class="alert alert-warning">
+
                 <?= $lang === "ar"
                     ? "تحذير: الحذف نهائي. ننصح بإنشاء نسخة احتياطية قبل المتابعة."
                     : "Attention : cette suppression est définitive. Il est recommandé de créer une sauvegarde avant de continuer."
                 ?>
+
             </div>
 
             <form
@@ -1675,11 +1383,7 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <input
                     type="hidden"
                     name="csrf_token"
-                    value="<?= htmlspecialchars(
-                        $csrfToken,
-                        ENT_QUOTES,
-                        "UTF-8"
-                    ) ?>"
+                    value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, "UTF-8") ?>"
                 >
 
                 <div class="form-check mb-3">
@@ -1692,14 +1396,13 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                         checked
                     >
 
-                    <label
-                        class="form-check-label"
-                        for="createBackup"
-                    >
+                    <label class="form-check-label" for="createBackup">
+
                         <?= $lang === "ar"
                             ? "إنشاء نسخة احتياطية SQL قبل الحذف"
                             : "Créer une sauvegarde SQL avant la suppression"
                         ?>
+
                     </label>
 
                 </div>
@@ -1707,10 +1410,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <div class="mb-3">
 
                     <label class="form-label fw-bold">
+
                         <?= $lang === "ar"
                             ? "كلمة المرور الحالية"
                             : "Mot de passe actuel"
                         ?>
+
                     </label>
 
                     <input
@@ -1725,10 +1430,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <div class="mb-3">
 
                     <label class="form-label fw-bold">
+
                         <?= $lang === "ar"
                             ? "اكتبي عبارة التأكيد: SUPPRIMER TOUT"
                             : "Tapez la confirmation : SUPPRIMER TOUT"
                         ?>
+
                     </label>
 
                     <input
@@ -1745,11 +1452,14 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     type="submit"
                     class="danger-delete-button"
                 >
+
                     🗑️
+
                     <?= $lang === "ar"
                         ? "حذف جميع البيانات نهائياً"
                         : "Supprimer définitivement les données"
                     ?>
+
                 </button>
 
             </form>
@@ -1776,10 +1486,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <div class="modal-header">
 
                 <h5 class="modal-title">
+
                     <?= $lang === "ar"
                         ? "مسح الباركود"
                         : "Scanner un code-barres"
                     ?>
+
                 </h5>
 
                 <button
@@ -1794,10 +1506,12 @@ $sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <div class="modal-body">
 
                 <p class="text-muted small">
+
                     <?= $lang === "ar"
                         ? "وجهي الباركود نحو الكاميرا."
-                        : "Place le code-barres devant la caméra."
+                        : "Placez le code-barres devant la caméra."
                     ?>
+
                 </p>
 
                 <div
@@ -1840,7 +1554,10 @@ notificationButton.addEventListener("click", function (event) {
 
     const isOpen = notificationDropdown.classList.toggle("show");
 
-    notificationButton.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    notificationButton.setAttribute(
+        "aria-expanded",
+        isOpen ? "true" : "false"
+    );
 
 });
 
@@ -1873,9 +1590,7 @@ if (markNotificationsRead) {
                 },
 
                 body: JSON.stringify({
-
                     csrf_token: <?= json_encode($csrfToken) ?>
-
                 })
 
             });
@@ -1883,9 +1598,7 @@ if (markNotificationsRead) {
             const result = await response.json();
 
             if (!response.ok || !result.success) {
-
                 throw new Error(result.message || "Request failed");
-
             }
 
             document.querySelectorAll(".notification-item.unread")
@@ -1963,8 +1676,7 @@ function updateExportLinks() {
 
     const query = params.toString();
 
-    exportExcel.href = "export_excel.php" +
-        (query ? "?" + query : "");
+    exportExcel.href = "export_excel.php" + (query ? "?" + query : "");
 
     exportLinks.forEach(link => {
 
@@ -2005,11 +1717,8 @@ const generalMessage = document.getElementById("dashboardScannerMessage");
 const scannerModal = new bootstrap.Modal(modalElement);
 
 let dashboardScanner = null;
-
 let scannerRunning = false;
-
 let scannerStarting = false;
-
 let barcodeDetected = false;
 
 async function stopDashboardScanner() {
@@ -2041,9 +1750,7 @@ async function stopDashboardScanner() {
     }
 
     dashboardScanner = null;
-
     scannerRunning = false;
-
     scannerStarting = false;
 
 }
@@ -2055,13 +1762,11 @@ scanButton.addEventListener("click", async () => {
     }
 
     scannerStarting = true;
-
     barcodeDetected = false;
 
     scannerModal.show();
 
     scannerStatus.textContent = "Préparation de la caméra...";
-
     generalMessage.textContent = "";
 
     if (typeof Html5Qrcode === "undefined") {
@@ -2085,9 +1790,7 @@ scanButton.addEventListener("click", async () => {
         const cameras = await Html5Qrcode.getCameras();
 
         if (!cameras || cameras.length === 0) {
-
             throw new Error("Aucune caméra détectée.");
-
         }
 
         const selectedCamera =
@@ -2151,14 +1854,11 @@ scanButton.addEventListener("click", async () => {
 
 });
 
-modalElement.addEventListener(
-    "hidden.bs.modal",
-    async () => {
+modalElement.addEventListener("hidden.bs.modal", async () => {
 
-        await stopDashboardScanner();
+    await stopDashboardScanner();
 
-    }
-);
+});
 
 // =====================================
 // DELETE ALL DATA CONFIRMATION

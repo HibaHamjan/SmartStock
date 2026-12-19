@@ -23,19 +23,50 @@ $offset = ($page - 1) * $perPage;
 $startDate = sprintf("%04d-01-01 00:00:00", $year);
 $endDate = sprintf("%04d-01-01 00:00:00", $year + 1);
 
-// --------------------------------------------------
-// 1. Statistiques générales
-// --------------------------------------------------
+/*
+|--------------------------------------------------------------------------
+| 1. Statistiques générales
+|--------------------------------------------------------------------------
+| Les ventes terminées uniquement.
+| Les remboursements sont déduits du chiffre d'affaires.
+*/
 
 $statsQuery = $pdo->prepare("
     SELECT
         COUNT(*) AS total_count,
-        COALESCE(SUM(total), 0) AS total_amount,
-        COALESCE(AVG(total), 0) AS average_sale
-    FROM sales
-    WHERE status = 'completed'
-      AND created_at >= ?
-      AND created_at < ?
+
+        COALESCE(
+            SUM(
+                s.total - COALESCE(r.refund_total, 0)
+            ),
+            0
+        ) AS total_amount,
+
+        COALESCE(
+            AVG(
+                s.total - COALESCE(r.refund_total, 0)
+            ),
+            0
+        ) AS average_sale,
+
+        COALESCE(
+            SUM(COALESCE(r.refund_total, 0)),
+            0
+        ) AS total_refunds
+
+    FROM sales s
+
+    LEFT JOIN (
+        SELECT
+            sale_id,
+            SUM(total_refund) AS refund_total
+        FROM returns
+        GROUP BY sale_id
+    ) r ON r.sale_id = s.id
+
+    WHERE s.status = 'completed'
+      AND s.created_at >= ?
+      AND s.created_at < ?
 ");
 
 $statsQuery->execute([$startDate, $endDate]);
@@ -44,33 +75,92 @@ $stats = $statsQuery->fetch(PDO::FETCH_ASSOC);
 $totalSalesCount = (int) $stats["total_count"];
 $totalSalesAmount = (float) $stats["total_amount"];
 $averageSale = (float) $stats["average_sale"];
+$totalRefunds = (float) $stats["total_refunds"];
 
-// --------------------------------------------------
-// 2. Bénéfices
-// --------------------------------------------------
+
+/*
+|--------------------------------------------------------------------------
+| 2. Bénéfice net après Sayyar et retours
+|--------------------------------------------------------------------------
+|
+| Bénéfice brut = (prix de vente - coût d'achat) × quantité restante
+|
+| Sayyar par unité :
+| - bénéfice unitaire négatif : 0 DH
+| - bénéfice unitaire entre 0 et 99.99 : 10 DH
+| - bénéfice unitaire >= 100 : 20 DH
+|
+| Bénéfice net = bénéfice brut - Sayyar
+|
+*/
 
 $profitQuery = $pdo->prepare("
     SELECT
+
         COALESCE(
             SUM(
                 CASE
                     WHEN sd.unit_cost IS NOT NULL
-                    THEN (sd.unit_price - sd.unit_cost) * sd.quantity
+                    THEN
+                        (sd.unit_price - sd.unit_cost)
+                        *
+                        GREATEST(
+                            sd.quantity - COALESCE(rd.returned_quantity, 0),
+                            0
+                        )
                     ELSE 0
                 END
             ),
             0
-        ) AS total_profit,
+        ) AS gross_profit,
+
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN sd.unit_cost IS NOT NULL
+                    THEN
+                        CASE
+                            WHEN sd.unit_price - sd.unit_cost < 0
+                                THEN 0
+
+                            WHEN sd.unit_price - sd.unit_cost < 100
+                                THEN 10
+
+                            ELSE 20
+                        END
+                        *
+                        GREATEST(
+                            sd.quantity - COALESCE(rd.returned_quantity, 0),
+                            0
+                        )
+                    ELSE 0
+                END
+            ),
+            0
+        ) AS sayyar_total,
 
         SUM(
             CASE
-                WHEN sd.unit_cost IS NULL THEN 1
+                WHEN sd.unit_cost IS NULL
+                     AND sd.quantity > COALESCE(rd.returned_quantity, 0)
+                THEN 1
                 ELSE 0
             END
         ) AS missing_cost_lines
 
     FROM sales s
-    INNER JOIN sale_details sd ON sd.sale_id = s.id
+
+    INNER JOIN sale_details sd
+        ON sd.sale_id = s.id
+
+    LEFT JOIN (
+        SELECT
+            sale_detail_id,
+            SUM(quantity) AS returned_quantity
+        FROM return_details
+        GROUP BY sale_detail_id
+    ) rd ON rd.sale_detail_id = sd.id
+
     WHERE s.status = 'completed'
       AND s.created_at >= ?
       AND s.created_at < ?
@@ -79,18 +169,25 @@ $profitQuery = $pdo->prepare("
 $profitQuery->execute([$startDate, $endDate]);
 $profitData = $profitQuery->fetch(PDO::FETCH_ASSOC);
 
-$totalProfit = (float) $profitData["total_profit"];
+$grossProfit = (float) $profitData["gross_profit"];
+$sayyarTotal = (float) $profitData["sayyar_total"];
+
+$totalProfit = $grossProfit - $sayyarTotal;
+
 $missingCostLines = (int) ($profitData["missing_cost_lines"] ?? 0);
 
-// --------------------------------------------------
-// 3. Nombre total de pages
-// --------------------------------------------------
+
+/*
+|--------------------------------------------------------------------------
+| 3. Pagination
+|--------------------------------------------------------------------------
+| L'historique affiche les ventes terminées et annulées.
+*/
 
 $countQuery = $pdo->prepare("
     SELECT COUNT(*)
     FROM sales
-    WHERE status = 'completed'
-      AND created_at >= ?
+    WHERE created_at >= ?
       AND created_at < ?
 ");
 
@@ -105,24 +202,45 @@ if ($page > $totalPages) {
 }
 
 
-// --------------------------------------------------
-// 4. Liste des ventes
-// --------------------------------------------------
+/*
+|--------------------------------------------------------------------------
+| 4. Liste des ventes
+|--------------------------------------------------------------------------
+*/
 
 $salesQuery = $pdo->prepare("
     SELECT
         s.id,
         s.user_id,
         s.total,
+        s.status,
+        s.cancellation_reason,
         s.created_at,
-        u.full_name
+
+        u.full_name,
+
+        COALESCE(r.refund_total, 0) AS total_refund,
+
+        CASE
+            WHEN s.status = 'completed'
+            THEN s.total - COALESCE(r.refund_total, 0)
+            ELSE 0
+        END AS net_amount
 
     FROM sales s
 
-    LEFT JOIN users u ON u.id = s.user_id
+    LEFT JOIN users u
+        ON u.id = s.user_id
 
-    WHERE s.status = 'completed'
-      AND s.created_at >= :start_date
+    LEFT JOIN (
+        SELECT
+            sale_id,
+            SUM(total_refund) AS refund_total
+        FROM returns
+        GROUP BY sale_id
+    ) r ON r.sale_id = s.id
+
+    WHERE s.created_at >= :start_date
       AND s.created_at < :end_date
 
     ORDER BY s.created_at DESC, s.id DESC
@@ -140,9 +258,11 @@ $salesQuery->execute();
 $sales = $salesQuery->fetchAll(PDO::FETCH_ASSOC);
 
 
-// --------------------------------------------------
-// 5. Détails des ventes de la page actuelle
-// --------------------------------------------------
+/*
+|--------------------------------------------------------------------------
+| 5. Détails des ventes et retours
+|--------------------------------------------------------------------------
+*/
 
 $saleDetails = [];
 
@@ -154,6 +274,7 @@ if (!empty($sales)) {
 
     $detailsQuery = $pdo->prepare("
         SELECT
+            sd.id AS sale_detail_id,
             sd.sale_id,
             sd.quantity,
             sd.unit_price,
@@ -164,7 +285,16 @@ if (!empty($sales)) {
 
             pv.color,
             pv.size,
-            pv.barcode
+            pv.barcode,
+
+            COALESCE(rd.returned_quantity, 0) AS returned_quantity,
+
+            COALESCE(rd.refund_amount, 0) AS refund_amount,
+
+            GREATEST(
+                sd.quantity - COALESCE(rd.returned_quantity, 0),
+                0
+            ) AS net_quantity
 
         FROM sale_details sd
 
@@ -173,6 +303,15 @@ if (!empty($sales)) {
 
         LEFT JOIN products p
             ON p.id = pv.product_id
+
+        LEFT JOIN (
+            SELECT
+                sale_detail_id,
+                SUM(quantity) AS returned_quantity,
+                SUM(subtotal) AS refund_amount
+            FROM return_details
+            GROUP BY sale_detail_id
+        ) rd ON rd.sale_detail_id = sd.id
 
         WHERE sd.sale_id IN ($placeholders)
 
@@ -186,26 +325,49 @@ if (!empty($sales)) {
     }
 }
 
-// --------------------------------------------------
-// 6. Données mensuelles des ventes
-// --------------------------------------------------
+
+/*
+|--------------------------------------------------------------------------
+| 6. Données mensuelles
+|--------------------------------------------------------------------------
+*/
 
 $monthlySales = array_fill(1, 12, 0);
 $monthlyProfits = array_fill(1, 12, 0);
 
+
+/*
+|--------------------------------------------------------------------------
+| Ventes mensuelles après remboursements
+|--------------------------------------------------------------------------
+*/
+
 $monthlySalesQuery = $pdo->prepare("
     SELECT
-        MONTH(created_at) AS month_number,
-        COUNT(*) AS sales_count,
-        COALESCE(SUM(total), 0) AS amount
+        MONTH(s.created_at) AS month_number,
 
-    FROM sales
+        COALESCE(
+            SUM(
+                s.total - COALESCE(r.refund_total, 0)
+            ),
+            0
+        ) AS amount
 
-    WHERE status = 'completed'
-      AND created_at >= ?
-      AND created_at < ?
+    FROM sales s
 
-    GROUP BY MONTH(created_at)
+    LEFT JOIN (
+        SELECT
+            sale_id,
+            SUM(total_refund) AS refund_total
+        FROM returns
+        GROUP BY sale_id
+    ) r ON r.sale_id = s.id
+
+    WHERE s.status = 'completed'
+      AND s.created_at >= ?
+      AND s.created_at < ?
+
+    GROUP BY MONTH(s.created_at)
 ");
 
 $monthlySalesQuery->execute([$startDate, $endDate]);
@@ -215,6 +377,13 @@ foreach ($monthlySalesQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
     $monthlySales[$month] = (float) $row["amount"];
 }
 
+
+/*
+|--------------------------------------------------------------------------
+| Bénéfices mensuels après Sayyar et retours
+|--------------------------------------------------------------------------
+*/
+
 $monthlyProfitQuery = $pdo->prepare("
     SELECT
         MONTH(s.created_at) AS month_number,
@@ -223,7 +392,38 @@ $monthlyProfitQuery = $pdo->prepare("
             SUM(
                 CASE
                     WHEN sd.unit_cost IS NOT NULL
-                    THEN (sd.unit_price - sd.unit_cost) * sd.quantity
+                    THEN
+                        (
+                            sd.unit_price - sd.unit_cost
+                        )
+                        *
+                        GREATEST(
+                            sd.quantity - COALESCE(rd.returned_quantity, 0),
+                            0
+                        )
+                    ELSE 0
+                END
+            ),
+            0
+        )
+        -
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN sd.unit_cost IS NOT NULL
+                    THEN
+                        CASE
+                            WHEN sd.unit_price - sd.unit_cost < 0
+                                THEN 0
+                            WHEN sd.unit_price - sd.unit_cost < 100
+                                THEN 10
+                            ELSE 20
+                        END
+                        *
+                        GREATEST(
+                            sd.quantity - COALESCE(rd.returned_quantity, 0),
+                            0
+                        )
                     ELSE 0
                 END
             ),
@@ -234,6 +434,14 @@ $monthlyProfitQuery = $pdo->prepare("
 
     INNER JOIN sale_details sd
         ON sd.sale_id = s.id
+
+    LEFT JOIN (
+        SELECT
+            sale_detail_id,
+            SUM(quantity) AS returned_quantity
+        FROM return_details
+        GROUP BY sale_detail_id
+    ) rd ON rd.sale_detail_id = sd.id
 
     WHERE s.status = 'completed'
       AND s.created_at >= ?
@@ -249,97 +457,162 @@ foreach ($monthlyProfitQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
     $monthlyProfits[$month] = (float) $row["profit"];
 }
 
-// --------------------------------------------------
-// 7. Traductions
-// --------------------------------------------------
+
+/*
+|--------------------------------------------------------------------------
+| 7. Traductions
+|--------------------------------------------------------------------------
+*/
 
 $text = [
+
     "fr" => [
+
         "title" => "Détails des ventes",
         "back" => "Retour au tableau de bord",
         "year" => "Année",
-        "total_sales" => "Chiffre d'affaires",
+
+        "total_sales" => "Chiffre d'affaires net",
         "sales_count" => "Nombre de ventes",
-        "profit" => "Bénéfice estimé",
+        "profit" => "Bénéfice net après Sayyar",
         "average" => "Vente moyenne",
+
+        "total_refunds" => "Total des remboursements",
+        "gross_profit" => "Bénéfice brut",
+        "sayyar" => "Sayyar",
+
         "chart_title" => "Évolution mensuelle",
-        "sales_chart" => "Ventes",
-        "profit_chart" => "Bénéfices",
+        "sales_chart" => "Ventes nettes",
+        "profit_chart" => "Bénéfices nets",
+
         "history" => "Historique des ventes",
         "sale_id" => "N° vente",
         "seller" => "Vendeur",
         "date" => "Date",
         "amount" => "Montant",
         "details" => "Détails",
+
         "product" => "Produit",
         "variant" => "Variante",
-        "quantity" => "Quantité",
+        "quantity" => "Quantité vendue",
+        "returned_quantity" => "Quantité retournée",
+        "net_quantity" => "Quantité restante",
+
         "unit_price" => "Prix unitaire",
         "subtotal" => "Sous-total",
+        "refund" => "Remboursement",
+
+        "status" => "Statut",
+        "completed" => "Terminée",
+        "cancelled" => "Annulée",
+        "cancellation_reason" => "Motif d'annulation",
+
         "no_sales" => "Aucune vente pour cette année.",
         "no_details" => "Aucun détail disponible.",
+
         "unknown_seller" => "Utilisateur inconnu",
         "unknown_product" => "Produit supprimé ou inconnu",
+
         "previous" => "Précédent",
         "next" => "Suivant",
         "page" => "Page",
         "of" => "sur",
-        "cost_warning" => "Attention : certaines lignes de vente n'ont pas de coût d'achat enregistré. Le bénéfice affiché est donc partiel.",
-        "no_cost_warning" => "Le bénéfice est calculé à partir des coûts d'achat enregistrés.",
+
+        "cost_warning" => "Attention : certaines lignes n'ont pas de coût d'achat enregistré. Le bénéfice affiché est partiel.",
+        "no_cost_warning" => "Les bénéfices sont calculés après déduction de Sayyar et des quantités retournées.",
+
         "barcode" => "Code-barres",
         "color" => "Couleur",
         "size" => "Taille",
+
         "dh" => "DH",
         "monthly_sales" => "Ventes mensuelles",
-        "monthly_profit" => "Bénéfices mensuels"
+        "monthly_profit" => "Bénéfices mensuels",
+
+        "net_amount" => "Montant net",
+        "cancelled_notice" => "Cette vente a été annulée."
     ],
 
     "ar" => [
+
         "title" => "تفاصيل المبيعات",
         "back" => "العودة إلى لوحة التحكم",
         "year" => "السنة",
-        "total_sales" => "إجمالي المبيعات",
+
+        "total_sales" => "صافي المبيعات",
         "sales_count" => "عدد عمليات البيع",
-        "profit" => "الأرباح التقديرية",
+        "profit" => "صافي الربح بعد السيار",
         "average" => "متوسط البيع",
+
+        "total_refunds" => "إجمالي المبالغ المسترجعة",
+        "gross_profit" => "الربح الخام",
+        "sayyar" => "السيار",
+
         "chart_title" => "تطور المبيعات الشهرية",
-        "sales_chart" => "المبيعات",
-        "profit_chart" => "الأرباح",
+        "sales_chart" => "صافي المبيعات",
+        "profit_chart" => "صافي الأرباح",
+
         "history" => "سجل المبيعات",
         "sale_id" => "رقم البيع",
         "seller" => "البائع",
         "date" => "التاريخ",
         "amount" => "المبلغ",
         "details" => "التفاصيل",
+
         "product" => "المنتج",
         "variant" => "النوع",
-        "quantity" => "الكمية",
+        "quantity" => "الكمية المباعة",
+        "returned_quantity" => "الكمية المرجعة",
+        "net_quantity" => "الكمية المتبقية",
+
         "unit_price" => "ثمن الوحدة",
         "subtotal" => "المجموع",
+        "refund" => "المبلغ المسترجع",
+
+        "status" => "الحالة",
+        "completed" => "مكتملة",
+        "cancelled" => "ملغاة",
+        "cancellation_reason" => "سبب الإلغاء",
+
         "no_sales" => "لا توجد مبيعات خلال هذه السنة.",
         "no_details" => "لا توجد تفاصيل متاحة.",
+
         "unknown_seller" => "مستخدم غير معروف",
         "unknown_product" => "منتج محذوف أو غير معروف",
+
         "previous" => "السابق",
         "next" => "التالي",
         "page" => "الصفحة",
         "of" => "من",
+
         "cost_warning" => "تنبيه: بعض تفاصيل البيع لا تتوفر على تكلفة الشراء. لذلك الأرباح المعروضة جزئية.",
-        "no_cost_warning" => "يتم حساب الأرباح اعتماداً على تكاليف الشراء المسجلة.",
+        "no_cost_warning" => "يتم حساب الأرباح بعد خصم السيار والكميات المرجعة.",
+
         "barcode" => "الباركود",
         "color" => "اللون",
         "size" => "المقاس",
+
         "dh" => "درهم",
         "monthly_sales" => "المبيعات الشهرية",
-        "monthly_profit" => "الأرباح الشهرية"
+        "monthly_profit" => "الأرباح الشهرية",
+
+        "net_amount" => "المبلغ الصافي",
+        "cancelled_notice" => "تم إلغاء عملية البيع هذه."
     ]
 ];
 
 $tr = $text[$isArabic ? "ar" : "fr"];
 
-function e($value) {
-    return htmlspecialchars((string) ($value ?? ""), ENT_QUOTES, "UTF-8");
+
+function e($value): string
+{
+    return htmlspecialchars(
+        (string) ($value ?? ""),
+        ENT_QUOTES,
+        "UTF-8"
+    );
 }
+
 
 $monthNames = $isArabic
     ? [
@@ -396,7 +669,7 @@ $chartProfits = array_values($monthlyProfits);
         }
 
         .main-container {
-            max-width: 1400px;
+            max-width: 1500px;
             margin: auto;
             padding: 30px 20px;
         }
@@ -549,6 +822,7 @@ $chartProfits = array_values($monthlyProfits);
         .detail-table {
             margin-top: 12px;
             font-size: 13px;
+            min-width: 750px;
         }
 
         .detail-table th {
@@ -585,6 +859,34 @@ $chartProfits = array_values($monthlyProfits);
             background: var(--primary);
             border-color: var(--primary);
             color: white;
+        }
+
+        .status-completed {
+            background: #d1e7dd;
+            color: #0f5132;
+            padding: 6px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .status-cancelled {
+            background: #f8d7da;
+            color: #842029;
+            padding: 6px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .returned-row {
+            background: #fff9e9;
+        }
+
+        .cancelled-row {
+            opacity: 0.85;
         }
 
         @media (max-width: 992px) {
@@ -641,6 +943,7 @@ $chartProfits = array_values($monthlyProfits);
 
     </div>
 
+
     <!-- Filtre par année -->
 
     <form method="GET" class="filter-card">
@@ -678,6 +981,7 @@ $chartProfits = array_values($monthlyProfits);
 
     </form>
 
+
     <!-- Statistiques -->
 
     <div class="stats-grid">
@@ -697,6 +1001,7 @@ $chartProfits = array_values($monthlyProfits);
 
         </div>
 
+
         <div class="stat-card">
 
             <div class="icon">
@@ -710,6 +1015,7 @@ $chartProfits = array_values($monthlyProfits);
             </div>
 
         </div>
+
 
         <div class="stat-card">
 
@@ -725,6 +1031,7 @@ $chartProfits = array_values($monthlyProfits);
             </div>
 
         </div>
+
 
         <div class="stat-card">
 
@@ -743,6 +1050,21 @@ $chartProfits = array_values($monthlyProfits);
 
     </div>
 
+
+    <!-- Remboursements -->
+
+    <div class="stat-card mb-4">
+
+        <h3><?= e($tr["total_refunds"]) ?></h3>
+
+        <div class="number">
+            <?= number_format($totalRefunds, 2, ",", " ") ?>
+            DH
+        </div>
+
+    </div>
+
+
     <?php if ($missingCostLines > 0): ?>
 
         <div class="warning-box">
@@ -760,6 +1082,7 @@ $chartProfits = array_values($monthlyProfits);
 
     <?php endif; ?>
 
+
     <!-- Graphique -->
 
     <div class="chart-card">
@@ -775,6 +1098,7 @@ $chartProfits = array_values($monthlyProfits);
 
     </div>
 
+
     <!-- Historique -->
 
     <div class="history-card">
@@ -783,6 +1107,7 @@ $chartProfits = array_values($monthlyProfits);
             <i class="fa-solid fa-clock-rotate-left" style="color:#6c63ff;"></i>
             <?= e($tr["history"]) ?>
         </h2>
+
 
         <?php if (empty($sales)): ?>
 
@@ -809,7 +1134,10 @@ $chartProfits = array_values($monthlyProfits);
                             <th><?= e($tr["sale_id"]) ?></th>
                             <th><?= e($tr["seller"]) ?></th>
                             <th><?= e($tr["date"]) ?></th>
+                            <th><?= e($tr["status"]) ?></th>
                             <th><?= e($tr["amount"]) ?></th>
+                            <th><?= e($tr["total_refunds"]) ?></th>
+                            <th><?= e($tr["net_amount"]) ?></th>
                             <th><?= e($tr["details"]) ?></th>
                         </tr>
                     </thead>
@@ -818,7 +1146,11 @@ $chartProfits = array_values($monthlyProfits);
 
                     <?php foreach ($sales as $sale): ?>
 
-                        <tr>
+                        <?php
+                            $isCancelled = ($sale["status"] === "cancelled");
+                        ?>
+
+                        <tr class="<?= $isCancelled ? "cancelled-row" : "" ?>">
 
                             <td>
                                 <strong>#<?= (int) $sale["id"] ?></strong>
@@ -833,8 +1165,38 @@ $chartProfits = array_values($monthlyProfits);
                             </td>
 
                             <td>
+
+                                <?php if ($isCancelled): ?>
+
+                                    <span class="status-cancelled">
+                                        <?= e($tr["cancelled"]) ?>
+                                    </span>
+
+                                <?php else: ?>
+
+                                    <span class="status-completed">
+                                        <?= e($tr["completed"]) ?>
+                                    </span>
+
+                                <?php endif; ?>
+
+                            </td>
+
+                            <td>
                                 <strong>
                                     <?= number_format((float) $sale["total"], 2, ",", " ") ?>
+                                    DH
+                                </strong>
+                            </td>
+
+                            <td>
+                                <?= number_format((float) $sale["total_refund"], 2, ",", " ") ?>
+                                DH
+                            </td>
+
+                            <td>
+                                <strong>
+                                    <?= number_format((float) $sale["net_amount"], 2, ",", " ") ?>
                                     DH
                                 </strong>
                             </td>
@@ -847,7 +1209,26 @@ $chartProfits = array_values($monthlyProfits);
                                         <?= e($tr["details"]) ?>
                                     </summary>
 
+
+                                    <?php if ($isCancelled): ?>
+
+                                        <div class="alert alert-danger mt-3 mb-2">
+                                            <?= e($tr["cancelled_notice"]) ?>
+
+                                            <?php if (!empty($sale["cancellation_reason"])): ?>
+                                                <hr>
+                                                <strong>
+                                                    <?= e($tr["cancellation_reason"]) ?>:
+                                                </strong>
+                                                <?= e($sale["cancellation_reason"]) ?>
+                                            <?php endif; ?>
+                                        </div>
+
+                                    <?php endif; ?>
+
+
                                     <?php $details = $saleDetails[$sale["id"]] ?? []; ?>
+
 
                                     <?php if (empty($details)): ?>
 
@@ -866,7 +1247,10 @@ $chartProfits = array_values($monthlyProfits);
                                                         <th><?= e($tr["product"]) ?></th>
                                                         <th><?= e($tr["variant"]) ?></th>
                                                         <th><?= e($tr["quantity"]) ?></th>
+                                                        <th><?= e($tr["returned_quantity"]) ?></th>
+                                                        <th><?= e($tr["net_quantity"]) ?></th>
                                                         <th><?= e($tr["unit_price"]) ?></th>
+                                                        <th><?= e($tr["refund"]) ?></th>
                                                         <th><?= e($tr["subtotal"]) ?></th>
                                                     </tr>
                                                 </thead>
@@ -876,29 +1260,42 @@ $chartProfits = array_values($monthlyProfits);
                                                 <?php foreach ($details as $detail): ?>
 
                                                     <?php
+
                                                         $variantParts = [];
 
                                                         if (!empty($detail["color"])) {
-                                                            $variantParts[] = $tr["color"] . ": " . $detail["color"];
+                                                            $variantParts[] =
+                                                                $tr["color"] . ": " . $detail["color"];
                                                         }
 
                                                         if (!empty($detail["size"])) {
-                                                            $variantParts[] = $tr["size"] . ": " . $detail["size"];
+                                                            $variantParts[] =
+                                                                $tr["size"] . ": " . $detail["size"];
                                                         }
 
                                                         if (!empty($detail["barcode"])) {
-                                                            $variantParts[] = $tr["barcode"] . ": " . $detail["barcode"];
+                                                            $variantParts[] =
+                                                                $tr["barcode"] . ": " . $detail["barcode"];
                                                         }
+
+                                                        $hasReturns =
+                                                            (int) $detail["returned_quantity"] > 0;
+
                                                     ?>
 
-                                                    <tr>
+                                                    <tr class="<?= $hasReturns ? "returned-row" : "" ?>">
 
                                                         <td>
-                                                            <?= e($detail["product_name"] ?: $tr["unknown_product"]) ?>
+                                                            <?= e(
+                                                                $detail["product_name"]
+                                                                ?: $tr["unknown_product"]
+                                                            ) ?>
                                                         </td>
 
                                                         <td>
-                                                            <?= e(implode(" | ", $variantParts) ?: "-") ?>
+                                                            <?= e(
+                                                                implode(" | ", $variantParts) ?: "-"
+                                                            ) ?>
                                                         </td>
 
                                                         <td>
@@ -906,12 +1303,46 @@ $chartProfits = array_values($monthlyProfits);
                                                         </td>
 
                                                         <td>
-                                                            <?= number_format((float) $detail["unit_price"], 2, ",", " ") ?>
+                                                            <span class="<?= $hasReturns ? "text-danger fw-bold" : "" ?>">
+                                                                <?= (int) $detail["returned_quantity"] ?>
+                                                            </span>
+                                                        </td>
+
+                                                        <td>
+                                                            <strong>
+                                                                <?= $isCancelled
+                                                                    ? 0
+                                                                    : (int) $detail["net_quantity"] ?>
+                                                            </strong>
+                                                        </td>
+
+                                                        <td>
+                                                            <?= number_format(
+                                                                (float) $detail["unit_price"],
+                                                                2,
+                                                                ",",
+                                                                " "
+                                                            ) ?>
                                                             DH
                                                         </td>
 
                                                         <td>
-                                                            <?= number_format((float) $detail["subtotal"], 2, ",", " ") ?>
+                                                            <?= number_format(
+                                                                (float) $detail["refund_amount"],
+                                                                2,
+                                                                ",",
+                                                                " "
+                                                            ) ?>
+                                                            DH
+                                                        </td>
+
+                                                        <td>
+                                                            <?= number_format(
+                                                                (float) $detail["subtotal"],
+                                                                2,
+                                                                ",",
+                                                                " "
+                                                            ) ?>
                                                             DH
                                                         </td>
 
@@ -941,6 +1372,7 @@ $chartProfits = array_values($monthlyProfits);
 
             </div>
 
+
             <!-- Pagination -->
 
             <?php if ($totalPages > 1): ?>
@@ -964,6 +1396,7 @@ $chartProfits = array_values($monthlyProfits);
 
                         <?php endif; ?>
 
+
                         <li class="page-item active">
 
                             <span class="page-link">
@@ -974,6 +1407,7 @@ $chartProfits = array_values($monthlyProfits);
                             </span>
 
                         </li>
+
 
                         <?php if ($page < $totalPages): ?>
 
@@ -1002,10 +1436,13 @@ $chartProfits = array_values($monthlyProfits);
 
 </div>
 
+
 <script>
 
 const monthLabels = <?= json_encode($monthNames, JSON_UNESCAPED_UNICODE) ?>;
+
 const salesData = <?= json_encode($chartSales) ?>;
+
 const profitData = <?= json_encode($chartProfits) ?>;
 
 const isArabic = <?= $isArabic ? "true" : "false" ?>;

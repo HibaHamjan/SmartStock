@@ -10,10 +10,12 @@ require_once __DIR__ . "/../vendor/autoload.php";
 require_once __DIR__ . "/export_helpers.php";
 
 // =====================================
-// تحديد نوع التقرير
+// TYPE DU RAPPORT
 // =====================================
 
-$type = $_GET["type"] ?? "stock";
+$type = isset($_GET["type"]) && is_string($_GET["type"])
+    ? $_GET["type"]
+    : "stock";
 
 $allowedTypes = ["stock", "sales", "profit"];
 
@@ -27,7 +29,7 @@ if (!in_array($type, $allowedTypes, true)) {
 $ar = exportIsArabic();
 
 // =====================================
-// جلب البيانات والعناوين
+// RÉCUPÉRATION DES DONNÉES
 // =====================================
 
 if ($type === "stock") {
@@ -40,8 +42,28 @@ if ($type === "stock") {
     );
 
     $headers = $ar
-        ? ["المنتج", "الفئة", "الباركود", "اللون", "المقاس", "الكمية", "ثمن البيع", "ثمن الشراء"]
-        : ["Produit", "Catégorie", "Code-barres", "Couleur", "Taille", "Quantité", "Prix vente", "Prix achat"];
+        ? [
+            "المنتج",
+            "الفئة",
+            "الباركود",
+            "اللون",
+            "المقاس",
+            "الكمية",
+            "حد التنبيه",
+            "ثمن البيع",
+            "ثمن الشراء"
+        ]
+        : [
+            "Produit",
+            "Catégorie",
+            "Code-barres",
+            "Couleur",
+            "Taille",
+            "Quantité",
+            "Seuil minimum",
+            "Prix vente (DH)",
+            "Prix achat (DH)"
+        ];
 
 } elseif ($type === "sales") {
 
@@ -53,8 +75,32 @@ if ($type === "stock") {
     );
 
     $headers = $ar
-        ? ["رقم البيع", "التاريخ", "البائع", "المنتج", "الكمية", "ثمن الوحدة", "المجموع"]
-        : ["N° vente", "Date", "Vendeur", "Produit", "Quantité", "Prix unité", "Total"];
+        ? [
+            "رقم البيع",
+            "التاريخ",
+            "البائع",
+            "المنتج",
+            "الكمية المباعة",
+            "الكمية المرتجعة",
+            "الكمية المتبقية",
+            "ثمن الوحدة",
+            "المجموع الأصلي",
+            "المبلغ المسترجع",
+            "المجموع الصافي"
+        ]
+        : [
+            "N° vente",
+            "Date",
+            "Vendeur",
+            "Produit",
+            "Qté vendue",
+            "Qté retournée",
+            "Qté restante",
+            "Prix unité",
+            "Total original",
+            "Remboursé",
+            "Total net"
+        ];
 
 } else {
 
@@ -66,12 +112,38 @@ if ($type === "stock") {
     );
 
     $headers = $ar
-        ? ["رقم البيع", "التاريخ", "البائع", "المنتج", "الكمية", "ثمن البيع", "ثمن الشراء", "الربح"]
-        : ["N° vente", "Date", "Vendeur", "Produit", "Quantité", "Prix vente", "Prix achat", "Bénéfice"];
+        ? [
+            "رقم البيع",
+            "التاريخ",
+            "البائع",
+            "المنتج",
+            "الكمية المباعة",
+            "الكمية المرتجعة",
+            "الكمية المتبقية",
+            "ثمن البيع",
+            "ثمن الشراء",
+            "الربح الإجمالي",
+            "Sayyar",
+            "الربح الصافي"
+        ]
+        : [
+            "N° vente",
+            "Date",
+            "Vendeur",
+            "Produit",
+            "Qté vendue",
+            "Qté retournée",
+            "Qté restante",
+            "Prix vente",
+            "Prix achat",
+            "Bénéfice brut",
+            "Sayyar",
+            "Bénéfice net"
+        ];
 }
 
 // =====================================
-// بناء صفوف الجدول
+// CONSTRUCTION DU TABLEAU
 // =====================================
 
 $bodyRows = "";
@@ -87,6 +159,7 @@ foreach ($rows as $r) {
             $r["color"] ?? "",
             $r["size"] ?? "",
             $r["quantity"] ?? 0,
+            $r["min_stock"] ?? 0,
             $r["sale_price"] ?? "",
             $r["purchase_price"] ?? ""
         ];
@@ -98,9 +171,13 @@ foreach ($rows as $r) {
             $r["created_at"] ?? "",
             $r["seller_name"] ?? "",
             $r["product_name"] ?? "",
-            $r["quantity"] ?? 0,
+            $r["sold_quantity"] ?? 0,
+            $r["returned_quantity"] ?? 0,
+            $r["remaining_quantity"] ?? 0,
             $r["unit_price"] ?? "",
-            $r["subtotal"] ?? ""
+            $r["original_subtotal"] ?? "",
+            $r["refund_amount"] ?? 0,
+            $r["net_subtotal"] ?? 0
         ];
 
     } else {
@@ -110,10 +187,14 @@ foreach ($rows as $r) {
             $r["created_at"] ?? "",
             $r["seller_name"] ?? "",
             $r["product_name"] ?? "",
-            $r["quantity"] ?? 0,
+            $r["sold_quantity"] ?? 0,
+            $r["returned_quantity"] ?? 0,
+            $r["remaining_quantity"] ?? 0,
             $r["unit_price"] ?? "",
             $r["unit_cost"] ?? "",
-            $r["profit"] ?? ""
+            $r["gross_profit"] ?? 0,
+            $r["sayyar"] ?? 0,
+            $r["net_profit"] ?? 0
         ];
     }
 
@@ -125,54 +206,58 @@ foreach ($rows as $r) {
             ? "—"
             : (string)$value;
 
-        $bodyRows .= "<td>" .
-            exportEscape($display) .
-            "</td>";
+        $bodyRows .= "<td>"
+            . exportEscape($display)
+            . "</td>";
     }
 
     $bodyRows .= "</tr>";
 }
 
-// حالة عدم وجود بيانات
+// Aucune donnée
 if ($bodyRows === "") {
 
-    $bodyRows = '<tr><td colspan="' . count($headers) . '">' .
-        exportEscape(
+    $bodyRows = '<tr><td colspan="' . count($headers) . '">'
+        . exportEscape(
             exportText(
                 "Aucune donnée pour cette période.",
                 "لا توجد بيانات خلال هذه الفترة."
             )
-        ) .
-        '</td></tr>';
+        )
+        . '</td></tr>';
 }
 
 // =====================================
-// عناوين الجدول
+// HEADERS HTML
 // =====================================
 
 $headerHtml = "";
 
 foreach ($headers as $header) {
 
-    $headerHtml .= "<th>" .
-        exportEscape($header) .
-        "</th>";
+    $headerHtml .= "<th>"
+        . exportEscape($header)
+        . "</th>";
 }
 
 // =====================================
-// معلومات التقرير
+// INFORMATIONS
 // =====================================
 
 $period = exportDateLabel($from, $to);
 
-$generatedAt = gmdate("d/m/Y H:i") . " UTC";
+$moroccoTimezone = new DateTimeZone("Africa/Casablanca");
+
+$generatedAt = (new DateTimeImmutable(
+    "now",
+    $moroccoTimezone
+))->format("d/m/Y H:i");
 
 $direction = $ar ? "rtl" : "ltr";
-
 $textAlign = $ar ? "right" : "left";
 
 // =====================================
-// HTML الخاص بملف PDF
+// HTML PDF
 // =====================================
 
 $html = '
@@ -186,14 +271,14 @@ $html = '
 
     body {
         font-family: dejavusans;
-        font-size: 10px;
+        font-size: 9px;
         color: #252525;
         direction: ' . $direction . ';
     }
 
     h1 {
         color: #5148d9;
-        font-size: 19px;
+        font-size: 18px;
         margin-bottom: 8px;
         text-align: ' . $textAlign . ';
     }
@@ -211,21 +296,25 @@ $html = '
         direction: ' . $direction . ';
     }
 
+    thead {
+        display: table-header-group;
+    }
+
     th {
         background-color: #6c63ff;
         color: #ffffff;
-        padding: 8px 5px;
+        padding: 7px 4px;
         text-align: center;
-        font-size: 9px;
+        font-size: 8px;
         font-weight: bold;
     }
 
     td {
         border: 1px solid #dddddd;
-        padding: 7px 5px;
+        padding: 6px 4px;
         text-align: center;
         vertical-align: middle;
-        font-size: 9px;
+        font-size: 8px;
         word-wrap: break-word;
     }
 
@@ -248,13 +337,13 @@ $html = '
 <h1>' . exportEscape($title) . '</h1>
 
 <div class="meta">
-    ' .
-    exportEscape(exportText("Période : ", "الفترة: ")) .
-    exportEscape($period) .
-    ' | ' .
-    exportEscape(exportText("Généré le : ", "تاريخ الإنشاء: ")) .
-    exportEscape($generatedAt) .
-'
+    '
+    . exportEscape(exportText("Période : ", "الفترة: "))
+    . exportEscape($period)
+    . ' | '
+    . exportEscape(exportText("Généré le : ", "تاريخ الإنشاء: "))
+    . exportEscape($generatedAt)
+    . '
 </div>
 
 <table>
@@ -277,17 +366,23 @@ $html = '
 </html>';
 
 // =====================================
-// إعداد مجلد الملفات المؤقتة
+// DOSSIER TEMPORAIRE
 // =====================================
 
-$tempDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . "smartstock_mpdf";
+$tempDir = sys_get_temp_dir()
+    . DIRECTORY_SEPARATOR
+    . "smartstock_mpdf";
 
 if (!is_dir($tempDir)) {
-    mkdir($tempDir, 0775, true);
+    if (!mkdir($tempDir, 0775, true) && !is_dir($tempDir)) {
+        throw new RuntimeException(
+            "Impossible de créer le dossier temporaire PDF."
+        );
+    }
 }
 
 // =====================================
-// إنشاء PDF باستعمال mPDF
+// CRÉATION PDF
 // =====================================
 
 $mpdf = new Mpdf([
@@ -301,8 +396,8 @@ $mpdf = new Mpdf([
 
     "tempDir" => $tempDir,
 
-    "margin_left" => 15,
-    "margin_right" => 15,
+    "margin_left" => 10,
+    "margin_right" => 10,
     "margin_top" => 15,
     "margin_bottom" => 15
 ]);
@@ -315,12 +410,15 @@ $mpdf->SetAuthor("SmartStock");
 $mpdf->WriteHTML($html);
 
 // =====================================
-// تحميل PDF
+// TÉLÉCHARGEMENT
 // =====================================
 
-$filename = "SmartStock_" . $type . "_" . gmdate("Y-m-d_H-i-s") . ".pdf";
+$filename = "SmartStock_"
+    . $type
+    . "_"
+    . gmdate("Y-m-d_H-i-s")
+    . ".pdf";
 
-// إزالة أي output سابق
 while (ob_get_level() > 0) {
     ob_end_clean();
 }

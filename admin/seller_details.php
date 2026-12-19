@@ -5,7 +5,11 @@ require_once __DIR__ . "/../includes/languages.php";
 
 requireLogin("../index.php");
 
-// التحقق من المستخدم والشهر
+$isArabic = ($lang === "ar");
+$dir = $isArabic ? "rtl" : "ltr";
+
+date_default_timezone_set("UTC");
+
 $userId = filter_input(INPUT_GET, "user_id", FILTER_VALIDATE_INT);
 $selectedMonth = $_GET["month"] ?? date("Y-m");
 
@@ -26,13 +30,26 @@ if (!checkdate($month, 1, $year)) {
 }
 
 $monthStart = sprintf("%04d-%02d-01 00:00:00", $year, $month);
-$monthEnd = date("Y-m-d H:i:s", strtotime($monthStart . " +1 month"));
 
-// معلومات البائع
-$stmt = $pdo->prepare(
-    "SELECT id, full_name FROM users WHERE id = ?"
+$monthEnd = date(
+    "Y-m-d H:i:s",
+    strtotime($monthStart . " +1 month")
 );
+
+/*
+|--------------------------------------------------------------------------
+| SELLER
+|--------------------------------------------------------------------------
+*/
+
+$stmt = $pdo->prepare(
+    "SELECT id, full_name
+     FROM users
+     WHERE id = ?"
+);
+
 $stmt->execute([$userId]);
+
 $seller = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$seller) {
@@ -40,48 +57,105 @@ if (!$seller) {
     exit;
 }
 
-// جميع مبيعات البائع، المكتملة والملغاة
+/*
+|--------------------------------------------------------------------------
+| SALES
+|--------------------------------------------------------------------------
+*/
+
 $stmt = $pdo->prepare(
-    "SELECT id, total, status, created_at,
-            cancelled_at, cancellation_reason
+    "SELECT
+        id,
+        total,
+        status,
+        created_at,
+        cancelled_at,
+        cancellation_reason
      FROM sales
      WHERE user_id = ?
        AND created_at >= ?
        AND created_at < ?
-     ORDER BY created_at DESC"
+     ORDER BY created_at DESC, id DESC"
 );
 
-$stmt->execute([$userId, $monthStart, $monthEnd]);
+$stmt->execute([
+    $userId,
+    $monthStart,
+    $monthEnd
+]);
+
 $sales = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-// جلب تفاصيل جميع المبيعات باستعلام واحد
+/*
+|--------------------------------------------------------------------------
+| SALE DETAILS + RETURNS
+|--------------------------------------------------------------------------
+*/
+
 $saleDetails = [];
 
 if (!empty($sales)) {
 
-    $saleIds = array_map("intval", array_column($sales, "id"));
-    $placeholders = implode(",", array_fill(0, count($saleIds), "?"));
+    $saleIds = array_map(
+        "intval",
+        array_column($sales, "id")
+    );
 
-    $stmt = $pdo->prepare(
-        "SELECT
+    $placeholders = implode(
+        ",",
+        array_fill(0, count($saleIds), "?")
+    );
+
+    $sql = "
+        SELECT
+            sd.id AS sale_detail_id,
             sd.sale_id,
-            sd.quantity,
+            sd.quantity AS sold_quantity,
             sd.unit_price,
             sd.unit_cost,
             sd.subtotal,
+
             p.name AS product_name,
             p.brand,
+
             pv.sku,
             pv.barcode,
             pv.color,
-            pv.size
-         FROM sale_details sd
-         INNER JOIN product_variants pv ON pv.id = sd.variant_id
-         INNER JOIN products p ON p.id = pv.product_id
-         WHERE sd.sale_id IN ($placeholders)
-         ORDER BY sd.sale_id DESC, sd.id ASC"
-    );
+            pv.size,
 
+            COALESCE(rd.returned_quantity, 0) AS returned_quantity,
+            COALESCE(rd.refunded_amount, 0) AS refunded_amount,
+            COALESCE(rd.sayyar_reversed, 0) AS sayyar_reversed,
+
+            (
+                sd.quantity - COALESCE(rd.returned_quantity, 0)
+            ) AS remaining_quantity
+
+        FROM sale_details sd
+
+        INNER JOIN product_variants pv
+            ON pv.id = sd.variant_id
+
+        INNER JOIN products p
+            ON p.id = pv.product_id
+
+        LEFT JOIN (
+            SELECT
+                sale_detail_id,
+                SUM(quantity) AS returned_quantity,
+                SUM(subtotal) AS refunded_amount,
+                SUM(sayyar_reversed) AS sayyar_reversed
+            FROM return_details
+            GROUP BY sale_detail_id
+        ) rd
+            ON rd.sale_detail_id = sd.id
+
+        WHERE sd.sale_id IN ($placeholders)
+
+        ORDER BY sd.sale_id DESC, sd.id ASC
+    ";
+
+    $stmt = $pdo->prepare($sql);
     $stmt->execute($saleIds);
 
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $detail) {
@@ -89,52 +163,146 @@ if (!empty($sales)) {
     }
 }
 
-// حساب المجاميع للمبيعات المكتملة فقط
+/*
+|--------------------------------------------------------------------------
+| SAYYAR
+|--------------------------------------------------------------------------
+*/
+
+function sellerSayyar(float $unitPrice, float $unitCost): float
+{
+    $grossProfit = $unitPrice - $unitCost;
+
+    if ($grossProfit < 0) {
+        return 0;
+    }
+
+    if ($grossProfit < 100) {
+        return 10;
+    }
+
+    return 20;
+}
+
+/*
+|--------------------------------------------------------------------------
+| SUMMARY
+|--------------------------------------------------------------------------
+*/
+
 $completedSalesTotal = 0;
-$completedProfitTotal = 0;
+$completedRefundsTotal = 0;
+
+$grossProfitTotal = 0;
+$sayyarTotal = 0;
+$netProfitTotal = 0;
+
 $completedSalesCount = 0;
 $cancelledSalesCount = 0;
 
+$totalSoldQuantity = 0;
+$totalReturnedQuantity = 0;
+$totalRemainingQuantity = 0;
+
+$missingCostCount = 0;
+
 foreach ($sales as $sale) {
 
-    if ($sale["status"] === "completed") {
+    if ($sale["status"] !== "completed") {
+        $cancelledSalesCount++;
+        continue;
+    }
 
-        $completedSalesTotal += (float) $sale["total"];
-        $completedSalesCount++;
+    $completedSalesCount++;
 
-        foreach ($saleDetails[$sale["id"]] ?? [] as $detail) {
+    $completedSalesTotal += (float)$sale["total"];
 
-            if ($detail["unit_cost"] !== null) {
+    foreach ($saleDetails[$sale["id"]] ?? [] as $detail) {
 
-                $completedProfitTotal +=
-                    ((float) $detail["unit_price"] -
-                     (float) $detail["unit_cost"]) *
-                    (int) $detail["quantity"];
+        $sold = (int)$detail["sold_quantity"];
+        $returned = (int)$detail["returned_quantity"];
+        $remaining = (int)$detail["remaining_quantity"];
 
+        $totalSoldQuantity += $sold;
+        $totalReturnedQuantity += $returned;
+        $totalRemainingQuantity += $remaining;
+
+        $completedRefundsTotal += (float)$detail["refunded_amount"];
+
+        if ($detail["unit_cost"] === null) {
+            if ($remaining > 0) {
+                $missingCostCount++;
             }
-
+            continue;
         }
 
-    } else {
+        $unitPrice = (float)$detail["unit_price"];
+        $unitCost = (float)$detail["unit_cost"];
 
-        $cancelledSalesCount++;
+        $unitGrossProfit = $unitPrice - $unitCost;
 
+        $grossProfit = $unitGrossProfit * $remaining;
+
+        $sayyarPerUnit = sellerSayyar($unitPrice, $unitCost);
+
+        $sayyar = $sayyarPerUnit * $remaining;
+
+        $netProfit = $grossProfit - $sayyar;
+
+        $grossProfitTotal += $grossProfit;
+        $sayyarTotal += $sayyar;
+        $netProfitTotal += $netProfit;
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| FORMATTERS
+|--------------------------------------------------------------------------
+*/
+
+function sellerMoney($value): string
+{
+    return number_format(
+        (float)$value,
+        2,
+        ",",
+        " "
+    ) . " DH";
+}
+
+function sellerDate($value): string
+{
+    if (empty($value)) {
+        return "-";
+    }
+
+    try {
+        return (new DateTimeImmutable(
+            $value,
+            new DateTimeZone("UTC")
+        ))->format("d/m/Y H:i");
+    } catch (Exception $e) {
+        return "-";
     }
 }
 
 ?>
 
 <!DOCTYPE html>
-<html lang="<?= htmlspecialchars($lang) ?>" dir="<?= $direction ?>">
+<html lang="<?= $isArabic ? "ar" : "fr" ?>"
+      dir="<?= $dir ?>">
 
 <head>
 
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
 
     <title>
         SmartStock |
-        <?= $lang === "ar" ? "تفاصيل البائع" : "Détails du vendeur" ?>
+        <?= $isArabic ? "تفاصيل البائع" : "Détails du vendeur" ?>
     </title>
 
     <link rel="stylesheet" href="../assets/css/style.css">
@@ -151,7 +319,7 @@ foreach ($sales as $sale) {
         }
 
         .details-container {
-            max-width: 1100px;
+            max-width: 1450px;
             margin: 35px auto;
             padding: 20px;
         }
@@ -181,7 +349,7 @@ foreach ($sales as $sale) {
 
         .summary-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
             gap: 15px;
             margin-bottom: 28px;
         }
@@ -190,7 +358,7 @@ foreach ($sales as $sale) {
             background: white;
             border-radius: 13px;
             padding: 22px;
-            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
+            box-shadow: 0 3px 15px rgba(0,0,0,.05);
         }
 
         .summary-card h3 {
@@ -199,7 +367,7 @@ foreach ($sales as $sale) {
         }
 
         .summary-card .number {
-            font-size: 23px;
+            font-size: 22px;
             font-weight: bold;
             color: #6c63ff;
             overflow-wrap: anywhere;
@@ -207,6 +375,10 @@ foreach ($sales as $sale) {
 
         .summary-card.profit .number {
             color: #198754;
+        }
+
+        .summary-card.sayyar .number {
+            color: #dc3545;
         }
 
         .summary-card.cancelled .number {
@@ -218,7 +390,7 @@ foreach ($sales as $sale) {
             border-radius: 14px;
             padding: 20px;
             margin-bottom: 20px;
-            box-shadow: 0 3px 15px rgba(0,0,0,0.05);
+            box-shadow: 0 3px 15px rgba(0,0,0,.05);
             border-inline-start: 5px solid #198754;
         }
 
@@ -243,11 +415,16 @@ foreach ($sales as $sale) {
 
         .sale-total {
             font-weight: bold;
-            font-size: 19px;
+            font-size: 18px;
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
         }
 
         .product-table {
             width: 100%;
+            min-width: 1000px;
             border-collapse: collapse;
             margin-top: 15px;
         }
@@ -258,6 +435,7 @@ foreach ($sales as $sale) {
             border-bottom: 1px solid #eee;
             text-align: start;
             font-size: 13px;
+            white-space: nowrap;
         }
 
         .product-table th {
@@ -267,8 +445,9 @@ foreach ($sales as $sale) {
 
         .sale-profit {
             margin-top: 15px;
-            color: #198754;
-            font-weight: bold;
+            padding: 12px;
+            background: #f0fff5;
+            border-radius: 8px;
         }
 
         .cancel-reason {
@@ -288,6 +467,21 @@ foreach ($sales as $sale) {
             color: #777;
         }
 
+        .filter-box {
+            background: white;
+            border-radius: 12px;
+            padding: 18px;
+            margin-bottom: 25px;
+        }
+
+        .note {
+            background: #f5f4ff;
+            padding: 13px 16px;
+            border-radius: 9px;
+            color: #555;
+            margin-bottom: 20px;
+        }
+
         @media(max-width: 650px) {
 
             .details-container {
@@ -295,12 +489,8 @@ foreach ($sales as $sale) {
                 margin: 15px auto;
             }
 
-            .product-table {
-                min-width: 650px;
-            }
-
-            .table-wrapper {
-                overflow-x: auto;
+            .summary-card {
+                padding: 16px;
             }
 
         }
@@ -318,7 +508,7 @@ foreach ($sales as $sale) {
         <div>
 
             <h2>
-                <?= $lang === "ar"
+                <?= $isArabic
                     ? "تفاصيل مبيعات البائع"
                     : "Détails des ventes du vendeur"
                 ?>
@@ -333,7 +523,7 @@ foreach ($sales as $sale) {
                 ) ?>
 
                 —
-                <?= htmlspecialchars($selectedMonth) ?>
+                <?= htmlspecialchars($selectedMonth, ENT_QUOTES, "UTF-8") ?>
 
             </p>
 
@@ -343,16 +533,52 @@ foreach ($sales as $sale) {
             href="index.php?month=<?= urlencode($selectedMonth) ?>"
             class="back-button"
         >
-
-            <?= $lang === "ar"
+            <?= $isArabic
                 ? "العودة إلى لوحة التحكم"
                 : "Retour au tableau de bord"
             ?>
-
         </a>
 
     </div>
 
+    <!-- MONTH FILTER -->
+
+    <div class="filter-box">
+
+        <form method="GET" class="row g-3 align-items-end">
+
+            <input
+                type="hidden"
+                name="user_id"
+                value="<?= (int)$userId ?>"
+            >
+
+            <div class="col-md-4">
+
+                <label class="form-label">
+                    <?= $isArabic ? "اختيار الشهر" : "Choisir le mois" ?>
+                </label>
+
+                <input
+                    type="month"
+                    name="month"
+                    class="form-control"
+                    value="<?= htmlspecialchars($selectedMonth, ENT_QUOTES, "UTF-8") ?>"
+                >
+
+            </div>
+
+            <div class="col-md-3">
+
+                <button class="btn btn-primary w-100" type="submit">
+                    <?= $isArabic ? "عرض" : "Afficher" ?>
+                </button>
+
+            </div>
+
+        </form>
+
+    </div>
 
     <!-- SUMMARY -->
 
@@ -361,42 +587,67 @@ foreach ($sales as $sale) {
         <div class="summary-card">
 
             <h3>
-                <?= $lang === "ar"
-                    ? "مجموع المبيعات المكتملة"
-                    : "Total des ventes terminées"
-                ?>
+                <?= $isArabic ? "إجمالي المبيعات" : "Total des ventes" ?>
             </h3>
 
             <div class="number">
-                <?= number_format($completedSalesTotal, 2, ",", " ") ?> DH
+                <?= sellerMoney($completedSalesTotal) ?>
             </div>
 
         </div>
-
-
-        <div class="summary-card profit">
-
-            <h3>
-                <?= $lang === "ar"
-                    ? "مجموع الأرباح"
-                    : "Bénéfice total"
-                ?>
-            </h3>
-
-            <div class="number">
-                <?= number_format($completedProfitTotal, 2, ",", " ") ?> DH
-            </div>
-
-        </div>
-
 
         <div class="summary-card">
 
             <h3>
-                <?= $lang === "ar"
-                    ? "عمليات البيع المكتملة"
-                    : "Ventes terminées"
-                ?>
+                <?= $isArabic ? "المبالغ المسترجعة" : "Montant remboursé" ?>
+            </h3>
+
+            <div class="number">
+                <?= sellerMoney($completedRefundsTotal) ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card profit">
+
+            <h3>
+                <?= $isArabic ? "الربح الخام بعد المرتجعات" : "Bénéfice brut net des retours" ?>
+            </h3>
+
+            <div class="number">
+                <?= sellerMoney($grossProfitTotal) ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card sayyar">
+
+            <h3>
+                <?= $isArabic ? "Sayyar" : "Sayyar" ?>
+            </h3>
+
+            <div class="number">
+                <?= sellerMoney($sayyarTotal) ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card profit">
+
+            <h3>
+                <?= $isArabic ? "الربح الصافي بعد Sayyar" : "Bénéfice net après Sayyar" ?>
+            </h3>
+
+            <div class="number">
+                <?= sellerMoney($netProfitTotal) ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>
+                <?= $isArabic ? "عمليات البيع المكتملة" : "Ventes terminées" ?>
             </h3>
 
             <div class="number">
@@ -405,14 +656,10 @@ foreach ($sales as $sale) {
 
         </div>
 
-
         <div class="summary-card cancelled">
 
             <h3>
-                <?= $lang === "ar"
-                    ? "المبيعات الملغاة"
-                    : "Ventes annulées"
-                ?>
+                <?= $isArabic ? "المبيعات الملغاة" : "Ventes annulées" ?>
             </h3>
 
             <div class="number">
@@ -421,26 +668,89 @@ foreach ($sales as $sale) {
 
         </div>
 
+        <div class="summary-card">
+
+            <h3>
+                <?= $isArabic ? "الكمية المباعة" : "Quantité vendue" ?>
+            </h3>
+
+            <div class="number">
+                <?= $totalSoldQuantity ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>
+                <?= $isArabic ? "الكمية المرتجعة" : "Quantité retournée" ?>
+            </h3>
+
+            <div class="number">
+                <?= $totalReturnedQuantity ?>
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>
+                <?= $isArabic ? "الكمية المتبقية" : "Quantité restante" ?>
+            </h3>
+
+            <div class="number">
+                <?= $totalRemainingQuantity ?>
+            </div>
+
+        </div>
+
     </div>
 
+    <div class="note">
+
+        <?= $isArabic
+            ? "الربح الصافي = الربح الخام على الكمية المتبقية - Sayyar. المرتجعات لا تدخل في الربح، والمبيعات الملغاة مستبعدة."
+            : "Le bénéfice net = bénéfice brut sur la quantité restante - Sayyar. Les retours et les ventes annulées sont exclus du calcul."
+        ?>
+
+        <?php if ($missingCostCount > 0): ?>
+
+            <br>
+
+            <strong class="text-danger">
+                <?= $isArabic
+                    ? "تنبيه: توجد "
+                    : "Attention : "
+                ?>
+
+                <?= $missingCostCount ?>
+
+                <?= $isArabic
+                    ? " تفاصيل بيع بتكلفة شراء غير مسجلة."
+                    : " lignes de vente avec un coût d'achat manquant."
+                ?>
+            </strong>
+
+        <?php endif; ?>
+
+    </div>
 
     <!-- SALES LIST -->
 
     <h4 class="mb-3">
 
-        <?= $lang === "ar"
+        <?= $isArabic
             ? "سجل العمليات"
             : "Historique des opérations"
         ?>
 
     </h4>
 
-
     <?php if (empty($sales)): ?>
 
         <div class="empty-sales">
 
-            <?= $lang === "ar"
+            <?= $isArabic
                 ? "لا توجد مبيعات لهذا البائع خلال هذا الشهر."
                 : "Aucune vente pour ce vendeur durant ce mois."
             ?>
@@ -449,31 +759,48 @@ foreach ($sales as $sale) {
 
     <?php else: ?>
 
-
         <?php foreach ($sales as $sale): ?>
 
             <?php
 
             $isCancelled = $sale["status"] === "cancelled";
 
-            $saleProfit = 0;
-            $hasMissingCost = false;
+            $saleGrossProfit = 0;
+            $saleSayyar = 0;
+            $saleNetProfit = 0;
+
+            $saleRefund = 0;
+
+            $saleMissingCost = false;
 
             foreach ($saleDetails[$sale["id"]] ?? [] as $detail) {
 
+                $saleRefund += (float)$detail["refunded_amount"];
+
                 if ($detail["unit_cost"] === null) {
 
-                    $hasMissingCost = true;
+                    if ((int)$detail["remaining_quantity"] > 0) {
+                        $saleMissingCost = true;
+                    }
 
-                } else {
-
-                    $saleProfit +=
-                        ((float) $detail["unit_price"] -
-                         (float) $detail["unit_cost"]) *
-                        (int) $detail["quantity"];
-
+                    continue;
                 }
 
+                $remaining = (int)$detail["remaining_quantity"];
+
+                $unitPrice = (float)$detail["unit_price"];
+                $unitCost = (float)$detail["unit_cost"];
+
+                $gross = ($unitPrice - $unitCost) * $remaining;
+
+                $sayyar = sellerSayyar(
+                    $unitPrice,
+                    $unitCost
+                ) * $remaining;
+
+                $saleGrossProfit += $gross;
+                $saleSayyar += $sayyar;
+                $saleNetProfit += ($gross - $sayyar);
             }
 
             ?>
@@ -486,49 +813,37 @@ foreach ($sales as $sale) {
 
                         <h5 class="mb-1">
 
-                            <?= $lang === "ar"
+                            <?= $isArabic
                                 ? "عملية البيع رقم "
                                 : "Vente n° "
                             ?>
 
-                            <?= (int) $sale["id"] ?>
+                            <?= (int)$sale["id"] ?>
 
                         </h5>
 
                         <div class="sale-date">
-
-                            <?= date(
-                                "d/m/Y H:i",
-                                strtotime($sale["created_at"])
+                            <?= htmlspecialchars(
+                                sellerDate($sale["created_at"]),
+                                ENT_QUOTES,
+                                "UTF-8"
                             ) ?>
-
                         </div>
 
                     </div>
-
 
                     <div>
 
                         <?php if ($isCancelled): ?>
 
                             <span class="badge bg-danger">
-
-                                <?= $lang === "ar"
-                                    ? "ملغاة"
-                                    : "Annulée"
-                                ?>
-
+                                <?= $isArabic ? "ملغاة" : "Annulée" ?>
                             </span>
 
                         <?php else: ?>
 
                             <span class="badge bg-success">
-
-                                <?= $lang === "ar"
-                                    ? "مكتملة"
-                                    : "Terminée"
-                                ?>
-
+                                <?= $isArabic ? "مكتملة" : "Terminée" ?>
                             </span>
 
                         <?php endif; ?>
@@ -537,25 +852,25 @@ foreach ($sales as $sale) {
 
                 </div>
 
-
                 <div class="sale-total">
 
-                    <?= $lang === "ar"
-                        ? "المجموع: "
-                        : "Total : "
-                    ?>
+                    <?= $isArabic ? "المجموع الأصلي: " : "Total initial : " ?>
 
-                    <?= number_format(
-                        (float) $sale["total"],
-                        2,
-                        ",",
-                        " "
-                    ) ?>
-
-                    DH
+                    <?= sellerMoney($sale["total"]) ?>
 
                 </div>
 
+                <?php if (!$isCancelled && $saleRefund > 0): ?>
+
+                    <div class="text-danger mt-2">
+
+                        <?= $isArabic ? "المبلغ المسترجع: " : "Montant remboursé : " ?>
+
+                        <?= sellerMoney($saleRefund) ?>
+
+                    </div>
+
+                <?php endif; ?>
 
                 <div class="table-wrapper">
 
@@ -565,30 +880,17 @@ foreach ($sales as $sale) {
 
                             <tr>
 
-                                <th>
-                                    <?= $lang === "ar" ? "المنتج" : "Produit" ?>
-                                </th>
-
-                                <th>
-                                    <?= $lang === "ar" ? "الكمية" : "Quantité" ?>
-                                </th>
-
-                                <th>
-                                    <?= $lang === "ar" ? "ثمن الشراء" : "Prix achat" ?>
-                                </th>
-
-                                <th>
-                                    <?= $lang === "ar" ? "ثمن البيع" : "Prix vente" ?>
-                                </th>
-
-                                <th>
-                                    <?= $lang === "ar" ? "المجموع" : "Sous-total" ?>
-                                </th>
+                                <th><?= $isArabic ? "المنتج" : "Produit" ?></th>
+                                <th><?= $isArabic ? "المباعة" : "Vendue" ?></th>
+                                <th><?= $isArabic ? "المرتجعة" : "Retournée" ?></th>
+                                <th><?= $isArabic ? "المتبقية" : "Restante" ?></th>
+                                <th><?= $isArabic ? "ثمن الشراء" : "Prix achat" ?></th>
+                                <th><?= $isArabic ? "ثمن البيع" : "Prix vente" ?></th>
+                                <th><?= $isArabic ? "المجموع الأصلي" : "Sous-total initial" ?></th>
 
                             </tr>
 
                         </thead>
-
 
                         <tbody>
 
@@ -620,12 +922,25 @@ foreach ($sales as $sale) {
 
                                         <?php endif; ?>
 
+                                        <?php if (!empty($detail["barcode"])): ?>
+
+                                            <br>
+
+                                            <small class="text-muted">
+                                                <?= htmlspecialchars(
+                                                    $detail["barcode"],
+                                                    ENT_QUOTES,
+                                                    "UTF-8"
+                                                ) ?>
+                                            </small>
+
+                                        <?php endif; ?>
+
                                         <?php if (!empty($detail["color"]) || !empty($detail["size"])): ?>
 
                                             <br>
 
                                             <small class="text-muted">
-
                                                 <?= htmlspecialchars(
                                                     trim(
                                                         ($detail["color"] ?? "") .
@@ -635,29 +950,29 @@ foreach ($sales as $sale) {
                                                     ENT_QUOTES,
                                                     "UTF-8"
                                                 ) ?>
-
                                             </small>
 
                                         <?php endif; ?>
 
                                     </td>
 
-
                                     <td>
-                                        <?= (int) $detail["quantity"] ?>
+                                        <?= (int)$detail["sold_quantity"] ?>
                                     </td>
 
+                                    <td class="text-danger">
+                                        <?= (int)$detail["returned_quantity"] ?>
+                                    </td>
+
+                                    <td>
+                                        <?= (int)$detail["remaining_quantity"] ?>
+                                    </td>
 
                                     <td>
 
                                         <?php if ($detail["unit_cost"] !== null): ?>
 
-                                            <?= number_format(
-                                                (float) $detail["unit_cost"],
-                                                2,
-                                                ",",
-                                                " "
-                                            ) ?> DH
+                                            <?= sellerMoney($detail["unit_cost"]) ?>
 
                                         <?php else: ?>
 
@@ -667,32 +982,12 @@ foreach ($sales as $sale) {
 
                                     </td>
 
-
                                     <td>
-
-                                        <?= number_format(
-                                            (float) $detail["unit_price"],
-                                            2,
-                                            ",",
-                                            " "
-                                        ) ?>
-
-                                        DH
-
+                                        <?= sellerMoney($detail["unit_price"]) ?>
                                     </td>
 
-
                                     <td>
-
-                                        <?= number_format(
-                                            (float) $detail["subtotal"],
-                                            2,
-                                            ",",
-                                            " "
-                                        ) ?>
-
-                                        DH
-
+                                        <?= sellerMoney($detail["subtotal"]) ?>
                                     </td>
 
                                 </tr>
@@ -705,33 +1000,37 @@ foreach ($sales as $sale) {
 
                 </div>
 
-
                 <?php if (!$isCancelled): ?>
 
                     <div class="sale-profit">
 
-                        <?= $lang === "ar"
-                            ? "ربح العملية: "
-                            : "Bénéfice de la vente : "
-                        ?>
+                        <?php if ($saleMissingCost): ?>
 
-                        <?php if ($hasMissingCost): ?>
+                            <strong class="text-danger">
 
-                            <?= $lang === "ar"
-                                ? "غير مكتمل بسبب غياب تكلفة الشراء لبعض المنتجات"
-                                : "Incomplet : coût d'achat manquant"
-                            ?>
+                                <?= $isArabic
+                                    ? "الربح غير مكتمل: تكلفة شراء بعض المنتجات غير مسجلة."
+                                    : "Bénéfice incomplet : coût d'achat manquant pour certains produits."
+                                ?>
+
+                            </strong>
 
                         <?php else: ?>
 
-                            <?= number_format(
-                                $saleProfit,
-                                2,
-                                ",",
-                                " "
-                            ) ?>
+                            <div>
+                                <?= $isArabic ? "الربح الخام: " : "Bénéfice brut : " ?>
+                                <strong><?= sellerMoney($saleGrossProfit) ?></strong>
+                            </div>
 
-                            DH
+                            <div>
+                                Sayyar:
+                                <strong class="text-danger"><?= sellerMoney($saleSayyar) ?></strong>
+                            </div>
+
+                            <div>
+                                <?= $isArabic ? "الربح الصافي: " : "Bénéfice net : " ?>
+                                <strong class="text-success"><?= sellerMoney($saleNetProfit) ?></strong>
+                            </div>
 
                         <?php endif; ?>
 
@@ -741,7 +1040,7 @@ foreach ($sales as $sale) {
 
                     <div class="cancel-reason">
 
-                        <?= $lang === "ar"
+                        <?= $isArabic
                             ? "هذه العملية ملغاة ولا تدخل في حساب المبيعات أو الأرباح."
                             : "Cette vente est annulée et n'est pas incluse dans les totaux ni les bénéfices."
                         ?>
@@ -750,7 +1049,7 @@ foreach ($sales as $sale) {
 
                             <br>
 
-                            <?= $lang === "ar" ? "سبب الإلغاء: " : "Motif : " ?>
+                            <?= $isArabic ? "سبب الإلغاء: " : "Motif : " ?>
 
                             <?= htmlspecialchars(
                                 $sale["cancellation_reason"],

@@ -8,7 +8,6 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 
-// مهم: منع أي رسائل PHP من إفساد ملف Excel
 ob_start();
 ini_set("display_errors", "0");
 
@@ -30,8 +29,12 @@ $book->getProperties()
 
 $ar = exportIsArabic();
 
-function excelPrepareSheet($sheet, string $title, array $headers, bool $ar): void
-{
+function excelPrepareSheet(
+    $sheet,
+    string $title,
+    array $headers,
+    bool $ar
+): void {
     $sheet->setTitle($title);
     $sheet->setRightToLeft($ar);
     $sheet->fromArray($headers, null, "A1");
@@ -55,7 +58,7 @@ function excelPrepareSheet($sheet, string $title, array $headers, bool $ar): voi
 
     $sheet->freezePane("A2");
     $sheet->setAutoFilter("A1:{$lastColumn}1");
-    $sheet->getRowDimension(1)->setRowHeight(25);
+    $sheet->getRowDimension(1)->setRowHeight(30);
 }
 
 function excelWriteRows($sheet, array $rows, bool $ar): void
@@ -66,7 +69,8 @@ function excelWriteRows($sheet, array $rows, bool $ar): void
         $column = 1;
 
         foreach ($row as $value) {
-            $cell = Coordinate::stringFromColumnIndex($column) . $rowNumber;
+            $cell = Coordinate::stringFromColumnIndex($column)
+                . $rowNumber;
 
             if (is_int($value) || is_float($value)) {
                 $sheet->setCellValue($cell, $value);
@@ -107,23 +111,114 @@ function excelWriteRows($sheet, array $rows, bool $ar): void
     }
 }
 
-// عناوين ورقة المخزون
+// =====================================
+// HEADERS
+// =====================================
+
 $headersStock = $ar
-    ? ["المنتج", "الفئة", "الماركة", "الباركود", "SKU", "اللون", "المقاس", "الكمية", "حد التنبيه", "ثمن البيع (DH)", "ثمن الشراء (DH)"]
-    : ["Produit", "Catégorie", "Marque", "Code-barres", "SKU", "Couleur", "Taille", "Quantité", "Seuil minimum", "Prix vente (DH)", "Prix achat (DH)"];
+    ? [
+        "المنتج",
+        "الفئة",
+        "الماركة",
+        "الباركود",
+        "SKU",
+        "اللون",
+        "المقاس",
+        "الكمية",
+        "حد التنبيه",
+        "ثمن البيع (DH)",
+        "ثمن الشراء (DH)"
+    ]
+    : [
+        "Produit",
+        "Catégorie",
+        "Marque",
+        "Code-barres",
+        "SKU",
+        "Couleur",
+        "Taille",
+        "Quantité",
+        "Seuil minimum",
+        "Prix vente (DH)",
+        "Prix achat (DH)"
+    ];
 
-// عناوين ورقة المبيعات
 $headersSales = $ar
-    ? ["رقم البيع", "التاريخ", "البائع", "المنتج", "الباركود", "SKU", "اللون", "المقاس", "الكمية", "ثمن الوحدة (DH)", "المجموع (DH)"]
-    : ["N° vente", "Date", "Vendeur", "Produit", "Code-barres", "SKU", "Couleur", "Taille", "Quantité", "Prix unitaire (DH)", "Total (DH)"];
+    ? [
+        "رقم البيع",
+        "التاريخ",
+        "البائع",
+        "المنتج",
+        "الباركود",
+        "SKU",
+        "اللون",
+        "المقاس",
+        "الكمية المباعة",
+        "الكمية المرتجعة",
+        "الكمية المتبقية",
+        "ثمن الوحدة (DH)",
+        "المجموع الأصلي (DH)",
+        "المبلغ المسترجع (DH)",
+        "المجموع الصافي (DH)"
+    ]
+    : [
+        "N° vente",
+        "Date",
+        "Vendeur",
+        "Produit",
+        "Code-barres",
+        "SKU",
+        "Couleur",
+        "Taille",
+        "Qté vendue",
+        "Qté retournée",
+        "Qté restante",
+        "Prix unitaire (DH)",
+        "Total original (DH)",
+        "Montant remboursé (DH)",
+        "Total net (DH)"
+    ];
 
-// عناوين ورقة الأرباح
 $headersProfit = $ar
-    ? ["رقم البيع", "التاريخ", "البائع", "المنتج", "الباركود", "SKU", "اللون", "المقاس", "الكمية", "ثمن البيع (DH)", "ثمن الشراء (DH)", "الربح (DH)"]
-    : ["N° vente", "Date", "Vendeur", "Produit", "Code-barres", "SKU", "Couleur", "Taille", "Quantité", "Prix vente (DH)", "Prix achat (DH)", "Bénéfice (DH)"];
+    ? [
+        "رقم البيع",
+        "التاريخ",
+        "البائع",
+        "المنتج",
+        "الباركود",
+        "SKU",
+        "اللون",
+        "المقاس",
+        "الكمية المباعة",
+        "الكمية المرتجعة",
+        "الكمية المتبقية",
+        "ثمن البيع (DH)",
+        "ثمن الشراء (DH)",
+        "الربح الإجمالي (DH)",
+        "Sayyar (DH)",
+        "الربح الصافي (DH)"
+    ]
+    : [
+        "N° vente",
+        "Date",
+        "Vendeur",
+        "Produit",
+        "Code-barres",
+        "SKU",
+        "Couleur",
+        "Taille",
+        "Qté vendue",
+        "Qté retournée",
+        "Qté restante",
+        "Prix vente (DH)",
+        "Prix achat (DH)",
+        "Bénéfice brut (DH)",
+        "Sayyar (DH)",
+        "Bénéfice net (DH)"
+    ];
 
 // =====================================
-// ورقة المخزون
+// FEUILLE STOCK
 // =====================================
 
 $stockSheet = $book->getActiveSheet();
@@ -148,15 +243,19 @@ foreach ($stockRows as $r) {
         $r["size"] ?? "",
         (int)($r["quantity"] ?? 0),
         (int)($r["min_stock"] ?? 0),
-        $r["sale_price"] !== null ? (float)$r["sale_price"] : "",
-        $r["purchase_price"] !== null ? (float)$r["purchase_price"] : ""
+        $r["sale_price"] !== null
+            ? (float)$r["sale_price"]
+            : "",
+        $r["purchase_price"] !== null
+            ? (float)$r["purchase_price"]
+            : ""
     ];
 }
 
 excelWriteRows($stockSheet, $stockData, $ar);
 
 // =====================================
-// ورقة المبيعات
+// FEUILLE VENTES
 // =====================================
 
 $salesSheet = $book->createSheet();
@@ -180,16 +279,20 @@ foreach ($salesRows as $r) {
         $r["sku"] ?? "",
         $r["color"] ?? "",
         $r["size"] ?? "",
-        (int)$r["quantity"],
+        (int)$r["sold_quantity"],
+        (int)$r["returned_quantity"],
+        (int)$r["remaining_quantity"],
         (float)$r["unit_price"],
-        (float)$r["subtotal"]
+        (float)$r["original_subtotal"],
+        (float)$r["refund_amount"],
+        (float)$r["net_subtotal"]
     ];
 }
 
 excelWriteRows($salesSheet, $salesData, $ar);
 
 // =====================================
-// ورقة الأرباح
+// FEUILLE BÉNÉFICES
 // =====================================
 
 $profitSheet = $book->createSheet();
@@ -213,37 +316,45 @@ foreach ($profitRows as $r) {
         $r["sku"] ?? "",
         $r["color"] ?? "",
         $r["size"] ?? "",
-        (int)$r["quantity"],
+        (int)$r["sold_quantity"],
+        (int)$r["returned_quantity"],
+        (int)$r["remaining_quantity"],
         (float)$r["unit_price"],
         (float)$r["unit_cost"],
-        (float)$r["profit"]
+        (float)$r["gross_profit"],
+        (float)$r["sayyar"],
+        (float)$r["net_profit"]
     ];
 }
 
 excelWriteRows($profitSheet, $profitData, $ar);
 
-// اختيار الورقة الأولى
+// =====================================
+// FINALISATION
+// =====================================
+
 $book->setActiveSheetIndex(0);
 
-// اسم الملف
 $filename = "SmartStock_Rapports_" . gmdate("Y-m-d_H-i-s") . ".xlsx";
 
-// إنشاء ملف Excel
 $writer = new Xlsx($book);
 
-// إزالة أي output سابق قبل إرسال الملف
 while (ob_get_level() > 0) {
     ob_end_clean();
 }
 
-// Headers ديال التحميل
-header("Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-header('Content-Disposition: attachment; filename="' . $filename . '"');
+header(
+    "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+);
+
+header(
+    'Content-Disposition: attachment; filename="' . $filename . '"'
+);
+
 header("Cache-Control: max-age=0");
 header("Pragma: public");
 header("Expires: 0");
 
-// إرسال ملف Excel
 $writer->save("php://output");
 
 $book->disconnectWorksheets();

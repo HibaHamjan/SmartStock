@@ -6,6 +6,7 @@ require_once __DIR__ . "/../includes/languages.php";
 requireLogin("../index.php");
 
 $isArabic = ($lang === "ar");
+$direction = $isArabic ? "rtl" : "ltr";
 
 // =====================================
 // الترجمات
@@ -15,7 +16,6 @@ $text = [
     "fr" => [
         "title" => "Produits disponibles",
         "subtitle" => "Consultez et filtrez les produits enregistrés dans votre stock.",
-        "dashboard" => "Tableau de bord",
         "products" => "Produits",
         "search" => "Recherche",
         "search_placeholder" => "Nom, marque, code-barres ou SKU...",
@@ -52,7 +52,6 @@ $text = [
     "ar" => [
         "title" => "المنتجات المتوفرة",
         "subtitle" => "اطلعي على المنتجات المسجلة في المخزون وصفيها حسب الاختيارات.",
-        "dashboard" => "لوحة التحكم",
         "products" => "المنتجات",
         "search" => "البحث",
         "search_placeholder" => "اسم المنتج أو الماركة أو الباركود أو SKU...",
@@ -90,21 +89,53 @@ $text = [
 $tr = $text[$lang] ?? $text["fr"];
 
 // =====================================
-// قراءة الفلاتر
+// دوال مساعدة
 // =====================================
 
-$search = trim($_GET["search"] ?? "");
-$categoryFilter = $_GET["category"] ?? "";
-$brandFilter = trim($_GET["brand"] ?? "");
-$colorFilter = trim($_GET["color"] ?? "");
-$sizeFilter = trim($_GET["size"] ?? "");
-$stockFilter = $_GET["stock"] ?? "";
+function escapeProduct($value): string
+{
+    return htmlspecialchars(
+        (string) ($value ?? ""),
+        ENT_QUOTES,
+        "UTF-8"
+    );
+}
 
-if (!ctype_digit((string) $categoryFilter)) {
+function getProductFilterString(string $key): string
+{
+    $value = $_GET[$key] ?? "";
+
+    if (!is_string($value)) {
+        return "";
+    }
+
+    return trim($value);
+}
+
+// =====================================
+// قراءة الفلاتر بطريقة آمنة
+// =====================================
+
+$search = getProductFilterString("search");
+$categoryFilter = getProductFilterString("category");
+$brandFilter = getProductFilterString("brand");
+$colorFilter = getProductFilterString("color");
+$sizeFilter = getProductFilterString("size");
+$stockFilter = getProductFilterString("stock");
+
+if (strlen($search) > 150) {
+    $search = substr($search, 0, 150);
+}
+
+if (!ctype_digit($categoryFilter)) {
     $categoryFilter = "";
 }
 
-$allowedStockFilters = ["available", "low", "out"];
+$allowedStockFilters = [
+    "available",
+    "low",
+    "out"
+];
 
 if (!in_array($stockFilter, $allowedStockFilters, true)) {
     $stockFilter = "";
@@ -132,7 +163,8 @@ $brands = $pdo->query(
 $colors = $pdo->query(
     "SELECT DISTINCT pv.color
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.color IS NOT NULL
@@ -143,7 +175,8 @@ $colors = $pdo->query(
 $sizes = $pdo->query(
     "SELECT DISTINCT pv.size
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.size IS NOT NULL
@@ -155,7 +188,10 @@ $sizes = $pdo->query(
 // بناء شروط البحث والتصفية
 // =====================================
 
-$where = ["p.active = 1"];
+$where = [
+    "p.active = 1"
+];
+
 $params = [];
 
 if ($search !== "") {
@@ -176,22 +212,30 @@ if ($search !== "") {
 }
 
 if ($categoryFilter !== "") {
+
     $where[] = "p.category_id = :category_id";
+
     $params[":category_id"] = (int) $categoryFilter;
 }
 
 if ($brandFilter !== "") {
+
     $where[] = "p.brand = :brand";
+
     $params[":brand"] = $brandFilter;
 }
 
 if ($colorFilter !== "") {
+
     $where[] = "pv.color = :color";
+
     $params[":color"] = $colorFilter;
 }
 
 if ($sizeFilter !== "") {
+
     $where[] = "pv.size = :size";
+
     $params[":size"] = $sizeFilter;
 }
 
@@ -215,14 +259,18 @@ $whereSQL = implode(" AND ", $where);
 
 $countQuery = $pdo->prepare(
     "SELECT COUNT(DISTINCT p.id)
+
      FROM products p
+
      LEFT JOIN product_variants pv
         ON pv.product_id = p.id
        AND pv.active = 1
+
      WHERE $whereSQL"
 );
 
 $countQuery->execute($params);
+
 $totalProducts = (int) $countQuery->fetchColumn();
 
 // =====================================
@@ -231,14 +279,18 @@ $totalProducts = (int) $countQuery->fetchColumn();
 
 $quantityQuery = $pdo->prepare(
     "SELECT COALESCE(SUM(pv.quantity), 0)
+
      FROM products p
+
      LEFT JOIN product_variants pv
         ON pv.product_id = p.id
        AND pv.active = 1
+
      WHERE $whereSQL"
 );
 
 $quantityQuery->execute($params);
+
 $totalQuantity = (int) $quantityQuery->fetchColumn();
 
 // =====================================
@@ -274,24 +326,14 @@ $productsQuery = $pdo->prepare(
 
      WHERE $whereSQL
 
-     ORDER BY p.name ASC, pv.id ASC"
+     ORDER BY
+        p.name ASC,
+        pv.id ASC"
 );
 
 $productsQuery->execute($params);
+
 $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
-
-// =====================================
-// حماية النصوص
-// =====================================
-
-function escapeProduct($value): string
-{
-    return htmlspecialchars(
-        (string) ($value ?? ""),
-        ENT_QUOTES,
-        "UTF-8"
-    );
-}
 
 ?>
 
@@ -301,9 +343,12 @@ function escapeProduct($value): string
 <head>
 
     <meta charset="UTF-8">
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>SmartStock | <?= escapeProduct($tr["title"]) ?></title>
+    <title>
+        SmartStock | <?= escapeProduct($tr["title"]) ?>
+    </title>
 
     <link rel="stylesheet" href="../assets/css/style.css">
 
@@ -563,17 +608,16 @@ function escapeProduct($value): string
             margin-bottom: 12px;
         }
 
-        [dir="rtl"] .filter-form {
-            direction: rtl;
-        }
-
         @media(max-width: 900px) {
+
             .filter-form {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }
+
         }
 
         @media(max-width: 550px) {
+
             .filter-form {
                 grid-template-columns: 1fr;
             }
@@ -596,6 +640,7 @@ function escapeProduct($value): string
                 display: grid;
                 grid-template-columns: 1fr 1fr;
             }
+
         }
 
     </style>
@@ -612,7 +657,9 @@ function escapeProduct($value): string
 
         <div>
 
-            <h1>📦 <?= escapeProduct($tr["title"]) ?></h1>
+            <h1>
+                📦 <?= escapeProduct($tr["title"]) ?>
+            </h1>
 
             <p class="page-subtitle">
                 <?= escapeProduct($tr["subtitle"]) ?>
@@ -631,13 +678,27 @@ function escapeProduct($value): string
     <div class="summary-grid">
 
         <div class="summary-card">
-            <h3><?= escapeProduct($tr["total_products"]) ?></h3>
-            <div class="number"><?= $totalProducts ?></div>
+
+            <h3>
+                <?= escapeProduct($tr["total_products"]) ?>
+            </h3>
+
+            <div class="number">
+                <?= $totalProducts ?>
+            </div>
+
         </div>
 
         <div class="summary-card">
-            <h3><?= escapeProduct($tr["total_quantity"]) ?></h3>
-            <div class="number"><?= $totalQuantity ?></div>
+
+            <h3>
+                <?= escapeProduct($tr["total_quantity"]) ?>
+            </h3>
+
+            <div class="number">
+                <?= $totalQuantity ?>
+            </div>
+
         </div>
 
     </div>
@@ -652,8 +713,6 @@ function escapeProduct($value): string
 
         <form method="GET" class="filter-form">
 
-            <!-- SEARCH -->
-
             <div class="filter-field">
 
                 <label for="search">
@@ -664,13 +723,12 @@ function escapeProduct($value): string
                     type="text"
                     name="search"
                     id="search"
+                    maxlength="150"
                     placeholder="<?= escapeProduct($tr["search_placeholder"]) ?>"
                     value="<?= escapeProduct($search) ?>"
                 >
 
             </div>
-
-            <!-- CATEGORY -->
 
             <div class="filter-field">
 
@@ -688,7 +746,7 @@ function escapeProduct($value): string
 
                         <option
                             value="<?= (int) $category["id"] ?>"
-                            <?= $categoryFilter == $category["id"] ? "selected" : "" ?>
+                            <?= $categoryFilter === (string) $category["id"] ? "selected" : "" ?>
                         >
                             <?= escapeProduct($category["name"]) ?>
                         </option>
@@ -698,8 +756,6 @@ function escapeProduct($value): string
                 </select>
 
             </div>
-
-            <!-- BRAND -->
 
             <div class="filter-field">
 
@@ -728,8 +784,6 @@ function escapeProduct($value): string
 
             </div>
 
-            <!-- COLOR -->
-
             <div class="filter-field">
 
                 <label for="color">
@@ -757,8 +811,6 @@ function escapeProduct($value): string
 
             </div>
 
-            <!-- SIZE -->
-
             <div class="filter-field">
 
                 <label for="size">
@@ -785,8 +837,6 @@ function escapeProduct($value): string
                 </select>
 
             </div>
-
-            <!-- STOCK STATUS -->
 
             <div class="filter-field">
 
@@ -825,8 +875,6 @@ function escapeProduct($value): string
 
             </div>
 
-            <!-- BUTTONS -->
-
             <div class="filter-actions">
 
                 <button type="submit" class="filter-button">
@@ -856,7 +904,9 @@ function escapeProduct($value): string
 
             <div class="empty-state">
 
-                <div class="empty-icon">📦</div>
+                <div class="empty-icon">
+                    📦
+                </div>
 
                 <p>
                     <?= escapeProduct($tr["no_products"]) ?>
@@ -873,6 +923,7 @@ function escapeProduct($value): string
                     <thead>
 
                         <tr>
+
                             <th><?= escapeProduct($tr["product"]) ?></th>
                             <th><?= escapeProduct($tr["category"]) ?></th>
                             <th><?= escapeProduct($tr["brand"]) ?></th>
@@ -883,6 +934,7 @@ function escapeProduct($value): string
                             <th><?= escapeProduct($tr["quantity"]) ?></th>
                             <th><?= escapeProduct($tr["sale_price"]) ?></th>
                             <th><?= escapeProduct($tr["purchase_price"]) ?></th>
+
                         </tr>
 
                     </thead>
@@ -891,12 +943,39 @@ function escapeProduct($value): string
 
                         <?php foreach ($products as $product): ?>
 
+                            <?php
+
+                            $hasVariant = $product["variant_id"] !== null;
+
+                            $quantity = $hasVariant
+                                ? (int) $product["quantity"]
+                                : 0;
+
+                            $minStock = $hasVariant
+                                ? (int) $product["min_stock"]
+                                : 0;
+
+                            $quantityClass = "";
+
+                            if ($hasVariant) {
+
+                                if ($quantity === 0) {
+                                    $quantityClass = "quantity-zero";
+                                } elseif ($quantity <= $minStock) {
+                                    $quantityClass = "quantity-low";
+                                }
+                            }
+
+                            ?>
+
                             <tr>
 
                                 <td>
+
                                     <div class="product-name">
                                         <?= escapeProduct($product["product_name"]) ?>
                                     </div>
+
                                 </td>
 
                                 <td>
@@ -937,20 +1016,7 @@ function escapeProduct($value): string
 
                                 <td>
 
-                                    <?php if ($product["variant_id"] !== null): ?>
-
-                                        <?php
-                                        $quantity = (int) $product["quantity"];
-                                        $minStock = (int) $product["min_stock"];
-
-                                        $quantityClass = "";
-
-                                        if ($quantity === 0) {
-                                            $quantityClass = "quantity-zero";
-                                        } elseif ($quantity <= $minStock) {
-                                            $quantityClass = "quantity-low";
-                                        }
-                                        ?>
+                                    <?php if ($hasVariant): ?>
 
                                         <span class="quantity-badge <?= $quantityClass ?>">
                                             <?= $quantity ?>
@@ -968,9 +1034,15 @@ function escapeProduct($value): string
 
                                 <td class="price">
 
-                                    <?php if ($product["sale_price"] !== null): ?>
+                                    <?php if ($hasVariant && $product["sale_price"] !== null): ?>
 
-                                        <?= number_format((float) $product["sale_price"], 2, ",", " ") ?>
+                                        <?= number_format(
+                                            (float) $product["sale_price"],
+                                            2,
+                                            ",",
+                                            " "
+                                        ) ?>
+
                                         <?= escapeProduct($tr["dh"]) ?>
 
                                     <?php else: ?>
@@ -983,9 +1055,15 @@ function escapeProduct($value): string
 
                                 <td class="price">
 
-                                    <?php if ($product["purchase_price"] !== null): ?>
+                                    <?php if ($hasVariant && $product["purchase_price"] !== null): ?>
 
-                                        <?= number_format((float) $product["purchase_price"], 2, ",", " ") ?>
+                                        <?= number_format(
+                                            (float) $product["purchase_price"],
+                                            2,
+                                            ",",
+                                            " "
+                                        ) ?>
+
                                         <?= escapeProduct($tr["dh"]) ?>
 
                                     <?php else: ?>

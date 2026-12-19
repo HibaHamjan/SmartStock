@@ -6,6 +6,13 @@ require_once __DIR__ . "/../includes/languages.php";
 requireLogin("../index.php");
 
 // =====================================
+// إعداد اللغة والاتجاه
+// =====================================
+
+$isArabic = ($lang === "ar");
+$direction = $isArabic ? "rtl" : "ltr";
+
+// =====================================
 // الترجمات
 // =====================================
 
@@ -84,17 +91,41 @@ $text = [
 $tr = $text[$lang] ?? $text["fr"];
 
 // =====================================
-// قراءة الفلاتر
+// حماية النصوص
 // =====================================
 
-$search = trim($_GET["search"] ?? "");
-$categoryFilter = $_GET["category"] ?? "";
-$brandFilter = trim($_GET["brand"] ?? "");
-$colorFilter = trim($_GET["color"] ?? "");
-$sizeFilter = trim($_GET["size"] ?? "");
-$statusFilter = $_GET["status"] ?? "";
+function escapeLowStock($value): string
+{
+    return htmlspecialchars(
+        (string) ($value ?? ""),
+        ENT_QUOTES,
+        "UTF-8"
+    );
+}
 
-if (!ctype_digit((string) $categoryFilter)) {
+// =====================================
+// قراءة الفلاتر بطريقة آمنة
+// =====================================
+
+function lowStockGetString(string $key): string
+{
+    $value = $_GET[$key] ?? "";
+
+    if (!is_string($value)) {
+        return "";
+    }
+
+    return trim($value);
+}
+
+$search = lowStockGetString("search");
+$categoryFilter = lowStockGetString("category");
+$brandFilter = lowStockGetString("brand");
+$colorFilter = lowStockGetString("color");
+$sizeFilter = lowStockGetString("size");
+$statusFilter = lowStockGetString("status");
+
+if (!ctype_digit($categoryFilter)) {
     $categoryFilter = "";
 }
 
@@ -128,7 +159,8 @@ $brands = $pdo->query(
 $colors = $pdo->query(
     "SELECT DISTINCT pv.color
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.quantity <= pv.min_stock
@@ -140,7 +172,8 @@ $colors = $pdo->query(
 $sizes = $pdo->query(
     "SELECT DISTINCT pv.size
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.quantity <= pv.min_stock
@@ -215,25 +248,29 @@ $whereSQL = implode(" AND ", $where);
 $countQuery = $pdo->prepare(
     "SELECT COUNT(*)
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE $whereSQL"
 );
 
 $countQuery->execute($params);
+
 $totalVariants = (int) $countQuery->fetchColumn();
 
 $quantityQuery = $pdo->prepare(
     "SELECT COALESCE(SUM(pv.quantity), 0)
      FROM product_variants pv
-     INNER JOIN products p ON p.id = pv.product_id
+     INNER JOIN products p
+        ON p.id = pv.product_id
      WHERE $whereSQL"
 );
 
 $quantityQuery->execute($params);
+
 $totalQuantity = (int) $quantityQuery->fetchColumn();
 
 // =====================================
-// جلب التفاصيل
+// جلب تفاصيل المنتجات
 // =====================================
 
 $productsQuery = $pdo->prepare(
@@ -269,20 +306,8 @@ $productsQuery = $pdo->prepare(
 );
 
 $productsQuery->execute($params);
+
 $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
-
-// =====================================
-// حماية النصوص
-// =====================================
-
-function escapeLowStock($value): string
-{
-    return htmlspecialchars(
-        (string) ($value ?? ""),
-        ENT_QUOTES,
-        "UTF-8"
-    );
-}
 
 ?>
 
@@ -292,9 +317,12 @@ function escapeLowStock($value): string
 <head>
 
     <meta charset="UTF-8">
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>SmartStock | <?= escapeLowStock($tr["title"]) ?></title>
+    <title>
+        SmartStock | <?= escapeLowStock($tr["title"]) ?>
+    </title>
 
     <link rel="stylesheet" href="../assets/css/style.css">
 
@@ -447,6 +475,11 @@ function escapeLowStock($value): string
             color: #555;
         }
 
+        .reset-button:hover {
+            background: #ddd;
+            color: #333;
+        }
+
         .table-responsive {
             overflow-x: auto;
         }
@@ -533,12 +566,15 @@ function escapeLowStock($value): string
         }
 
         @media(max-width: 900px) {
+
             .filter-form {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }
+
         }
 
         @media(max-width: 550px) {
+
             .filter-form {
                 grid-template-columns: 1fr;
             }
@@ -561,6 +597,7 @@ function escapeLowStock($value): string
                 display: grid;
                 grid-template-columns: 1fr 1fr;
             }
+
         }
 
     </style>
@@ -571,11 +608,15 @@ function escapeLowStock($value): string
 
 <div class="page-container">
 
+    <!-- HEADER -->
+
     <header class="page-header">
 
         <div>
 
-            <h1>⚠️ <?= escapeLowStock($tr["title"]) ?></h1>
+            <h1>
+                ⚠️ <?= escapeLowStock($tr["title"]) ?>
+            </h1>
 
             <p class="subtitle">
                 <?= escapeLowStock($tr["subtitle"]) ?>
@@ -595,17 +636,25 @@ function escapeLowStock($value): string
 
         <div class="summary-card">
 
-            <h3><?= escapeLowStock($tr["total_variants"]) ?></h3>
+            <h3>
+                <?= escapeLowStock($tr["total_variants"]) ?>
+            </h3>
 
-            <div class="number"><?= $totalVariants ?></div>
+            <div class="number">
+                <?= $totalVariants ?>
+            </div>
 
         </div>
 
         <div class="summary-card">
 
-            <h3><?= escapeLowStock($tr["total_quantity"]) ?></h3>
+            <h3>
+                <?= escapeLowStock($tr["total_quantity"]) ?>
+            </h3>
 
-            <div class="number"><?= $totalQuantity ?></div>
+            <div class="number">
+                <?= $totalQuantity ?>
+            </div>
 
         </div>
 
@@ -631,6 +680,7 @@ function escapeLowStock($value): string
                     type="text"
                     name="search"
                     id="search"
+                    maxlength="150"
                     placeholder="<?= escapeLowStock($tr["search_placeholder"]) ?>"
                     value="<?= escapeLowStock($search) ?>"
                 >
@@ -653,7 +703,7 @@ function escapeLowStock($value): string
 
                         <option
                             value="<?= (int) $category["id"] ?>"
-                            <?= $categoryFilter == $category["id"] ? "selected" : "" ?>
+                            <?= $categoryFilter === (string) $category["id"] ? "selected" : "" ?>
                         >
                             <?= escapeLowStock($category["name"]) ?>
                         </option>
@@ -796,17 +846,24 @@ function escapeLowStock($value): string
     <div class="table-card">
 
         <div class="table-title">
+
             <?= escapeLowStock($tr["title"]) ?>
+
             (<?= $totalVariants ?>)
+
         </div>
 
         <?php if (empty($products)): ?>
 
             <div class="empty-state">
 
-                <div style="font-size:42px;">📦</div>
+                <div style="font-size:42px;">
+                    📦
+                </div>
 
-                <p><?= escapeLowStock($tr["no_products"]) ?></p>
+                <p>
+                    <?= escapeLowStock($tr["no_products"]) ?>
+                </p>
 
             </div>
 
@@ -819,6 +876,7 @@ function escapeLowStock($value): string
                     <thead>
 
                         <tr>
+
                             <th><?= escapeLowStock($tr["product"]) ?></th>
                             <th><?= escapeLowStock($tr["category"]) ?></th>
                             <th><?= escapeLowStock($tr["brand"]) ?></th>
@@ -830,6 +888,7 @@ function escapeLowStock($value): string
                             <th><?= escapeLowStock($tr["minimum"]) ?></th>
                             <th><?= escapeLowStock($tr["status"]) ?></th>
                             <th><?= escapeLowStock($tr["sale_price"]) ?></th>
+
                         </tr>
 
                     </thead>
@@ -839,17 +898,22 @@ function escapeLowStock($value): string
                         <?php foreach ($products as $product): ?>
 
                             <?php
+
                             $quantity = (int) $product["quantity"];
                             $minimum = (int) $product["min_stock"];
+
                             $isOut = ($quantity === 0);
+
                             ?>
 
                             <tr>
 
                                 <td>
+
                                     <div class="product-name">
                                         <?= escapeLowStock($product["product_name"]) ?>
                                     </div>
+
                                 </td>
 
                                 <td>
@@ -922,7 +986,13 @@ function escapeLowStock($value): string
 
                                     <?php if ($product["sale_price"] !== null): ?>
 
-                                        <?= number_format((float) $product["sale_price"], 2, ",", " ") ?>
+                                        <?= number_format(
+                                            (float) $product["sale_price"],
+                                            2,
+                                            ",",
+                                            " "
+                                        ) ?>
+
                                         <?= escapeLowStock($tr["dh"]) ?>
 
                                     <?php else: ?>
