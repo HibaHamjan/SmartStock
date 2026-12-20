@@ -8,20 +8,41 @@ requireLogin("../index.php");
 $isArabic = ($lang === "ar");
 $dir = $isArabic ? "rtl" : "ltr";
 
+date_default_timezone_set("UTC");
 $currentYear = (int) date("Y");
+$mode = $_GET["mode"] ?? "yearly";
+if (!in_array($mode, ["daily", "weekly", "yearly"], true)) $mode = "yearly";
 $year = isset($_GET["year"]) ? (int) $_GET["year"] : $currentYear;
+if ($year < 2000 || $year > 2100) $year = $currentYear;
 
-if ($year < 2000 || $year > 2100) {
-    $year = $currentYear;
+$selectedDate = $_GET["date"] ?? date("Y-m-d");
+$dateObject = DateTimeImmutable::createFromFormat("!Y-m-d", $selectedDate, new DateTimeZone("UTC"));
+if (!$dateObject || $dateObject->format("Y-m-d") !== $selectedDate) {
+    $selectedDate = date("Y-m-d");
+    $dateObject = new DateTimeImmutable($selectedDate, new DateTimeZone("UTC"));
+}
+$weekDate = $_GET["week_start"] ?? $selectedDate;
+$weekObject = DateTimeImmutable::createFromFormat("!Y-m-d", $weekDate, new DateTimeZone("UTC"));
+if (!$weekObject || $weekObject->format("Y-m-d") !== $weekDate) $weekObject = $dateObject;
+// MySQL weekday: Saturday is 6 in PHP's N format; move selected date back to Saturday.
+$daysFromSaturday = ((int)$weekObject->format("N") + 1) % 7;
+$weekObject = $weekObject->modify("-" . $daysFromSaturday . " days");
+$weekStart = $weekObject->format("Y-m-d");
+
+if ($mode === "daily") {
+    $startDate = $dateObject->format("Y-m-d") . " 00:00:00";
+    $endDate = $dateObject->modify("+1 day")->format("Y-m-d") . " 00:00:00";
+} elseif ($mode === "weekly") {
+    $startDate = $weekObject->format("Y-m-d") . " 00:00:00";
+    $endDate = $weekObject->modify("+6 days")->format("Y-m-d") . " 00:00:00"; // Friday excluded
+} else {
+    $startDate = sprintf("%04d-01-01 00:00:00", $year);
+    $endDate = sprintf("%04d-01-01 00:00:00", $year + 1);
 }
 
 $page = isset($_GET["page"]) ? max(1, (int) $_GET["page"]) : 1;
-
 $perPage = 30;
 $offset = ($page - 1) * $perPage;
-
-$startDate = sprintf("%04d-01-01 00:00:00", $year);
-$endDate = sprintf("%04d-01-01 00:00:00", $year + 1);
 
 /*
 |--------------------------------------------------------------------------
@@ -346,127 +367,65 @@ if (!empty($sales)) {
 
 /*
 |--------------------------------------------------------------------------
-| 6. Données mensuelles
+| 6. Données du graphique selon la période
 |--------------------------------------------------------------------------
 */
+if ($mode === "daily") {
+    $groupExpression = "HOUR(s.created_at)";
+    $chartKeys = range(0, 23);
+    $chartLabels = array_map(fn($h) => sprintf("%02d:00", $h), $chartKeys);
+    $groupAlias = "period_key";
+} elseif ($mode === "weekly") {
+    // MySQL DAYOFWEEK: Sunday=1 ... Saturday=7. Friday (6) is excluded.
+    $groupExpression = "DAYOFWEEK(s.created_at)";
+    $chartKeys = [7, 1, 2, 3, 4, 5];
+    $chartLabels = $isArabic
+        ? ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"]
+        : ["Samedi", "Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi"];
+    $groupAlias = "period_key";
+} else {
+    $groupExpression = "MONTH(s.created_at)";
+    $chartKeys = range(1, 12);
+    $chartLabels = $isArabic
+        ? ["يناير", "فبراير", "مارس", "أبريل", "ماي", "يونيو", "يوليوز", "غشت", "شتنبر", "أكتوبر", "نونبر", "دجنبر"]
+        : ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+    $groupAlias = "period_key";
+}
+$chartSalesMap = array_fill_keys($chartKeys, 0.0);
+$chartProfitMap = array_fill_keys($chartKeys, 0.0);
 
-$monthlySales = array_fill(1, 12, 0);
-$monthlyProfits = array_fill(1, 12, 0);
-
-
-/*
-|--------------------------------------------------------------------------
-| Ventes mensuelles après remboursements
-|--------------------------------------------------------------------------
-*/
-
-$monthlySalesQuery = $pdo->prepare("
-    SELECT
-        MONTH(s.created_at) AS month_number,
-        COALESCE(SUM(
-            GREATEST(sd.quantity - COALESCE(rd.returned_quantity, 0), 0)
-            * sd.unit_price
-        ), 0) AS amount
+$chartSalesQuery = $pdo->prepare("
+    SELECT {$groupExpression} AS period_key,
+        COALESCE(SUM(GREATEST(sd.quantity - COALESCE(rd.returned_quantity, 0), 0) * sd.unit_price), 0) AS amount
     FROM sales s
     INNER JOIN sale_details sd ON sd.sale_id = s.id
-    LEFT JOIN (
-        SELECT sale_detail_id, SUM(quantity) AS returned_quantity
-        FROM return_details
-        GROUP BY sale_detail_id
-    ) rd ON rd.sale_detail_id = sd.id
-    WHERE s.status = 'completed'
-      AND s.created_at >= ?
-      AND s.created_at < ?
-    GROUP BY MONTH(s.created_at)
+    LEFT JOIN (SELECT sale_detail_id, SUM(quantity) AS returned_quantity FROM return_details GROUP BY sale_detail_id) rd ON rd.sale_detail_id = sd.id
+    WHERE s.status = 'completed' AND s.created_at >= ? AND s.created_at < ?
+    GROUP BY {$groupExpression}
 ");
-
-$monthlySalesQuery->execute([$startDate, $endDate]);
-
-foreach ($monthlySalesQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
-    $month = (int) $row["month_number"];
-    $monthlySales[$month] = (float) $row["amount"];
+$chartSalesQuery->execute([$startDate, $endDate]);
+foreach ($chartSalesQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $key = (int)$row["period_key"];
+    if (array_key_exists($key, $chartSalesMap)) $chartSalesMap[$key] = (float)$row["amount"];
 }
 
-
-/*
-|--------------------------------------------------------------------------
-| Bénéfices mensuels après Sayyar et retours
-|--------------------------------------------------------------------------
-*/
-
-$monthlyProfitQuery = $pdo->prepare("
-    SELECT
-        MONTH(s.created_at) AS month_number,
-
-        COALESCE(
-            SUM(
-                CASE
-                    WHEN sd.unit_cost IS NOT NULL
-                    THEN
-                        (
-                            sd.unit_price - sd.unit_cost
-                        )
-                        *
-                        GREATEST(
-                            sd.quantity - COALESCE(rd.returned_quantity, 0),
-                            0
-                        )
-                    ELSE 0
-                END
-            ),
-            0
-        )
-        -
-        COALESCE(
-            SUM(
-                CASE
-                    WHEN sd.unit_cost IS NOT NULL
-                    THEN
-                        CASE
-                            WHEN sd.unit_price - sd.unit_cost < 0
-                                THEN 0
-                            WHEN sd.unit_price - sd.unit_cost < 100
-                                THEN 10
-                            ELSE 20
-                        END
-                        *
-                        GREATEST(
-                            sd.quantity - COALESCE(rd.returned_quantity, 0),
-                            0
-                        )
-                    ELSE 0
-                END
-            ),
-            0
-        ) AS profit
-
+$chartProfitQuery = $pdo->prepare("
+    SELECT {$groupExpression} AS period_key,
+        COALESCE(SUM(CASE WHEN sd.unit_cost IS NOT NULL THEN (sd.unit_price - sd.unit_cost) * GREATEST(sd.quantity - COALESCE(rd.returned_quantity, 0), 0) ELSE 0 END), 0)
+        - COALESCE(SUM(CASE WHEN sd.unit_cost IS NOT NULL THEN CASE WHEN sd.unit_price - sd.unit_cost < 0 THEN 0 WHEN sd.unit_price - sd.unit_cost < 100 THEN 10 ELSE 20 END * GREATEST(sd.quantity - COALESCE(rd.returned_quantity, 0), 0) ELSE 0 END), 0) AS profit
     FROM sales s
-
-    INNER JOIN sale_details sd
-        ON sd.sale_id = s.id
-
-    LEFT JOIN (
-        SELECT
-            sale_detail_id,
-            SUM(quantity) AS returned_quantity
-        FROM return_details
-        GROUP BY sale_detail_id
-    ) rd ON rd.sale_detail_id = sd.id
-
-    WHERE s.status = 'completed'
-      AND s.created_at >= ?
-      AND s.created_at < ?
-
-    GROUP BY MONTH(s.created_at)
+    INNER JOIN sale_details sd ON sd.sale_id = s.id
+    LEFT JOIN (SELECT sale_detail_id, SUM(quantity) AS returned_quantity FROM return_details GROUP BY sale_detail_id) rd ON rd.sale_detail_id = sd.id
+    WHERE s.status = 'completed' AND s.created_at >= ? AND s.created_at < ?
+    GROUP BY {$groupExpression}
 ");
-
-$monthlyProfitQuery->execute([$startDate, $endDate]);
-
-foreach ($monthlyProfitQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
-    $month = (int) $row["month_number"];
-    $monthlyProfits[$month] = (float) $row["profit"];
+$chartProfitQuery->execute([$startDate, $endDate]);
+foreach ($chartProfitQuery->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $key = (int)$row["period_key"];
+    if (array_key_exists($key, $chartProfitMap)) $chartProfitMap[$key] = (float)$row["profit"];
 }
-
+$chartSales = array_values($chartSalesMap);
+$chartProfits = array_values($chartProfitMap);
 
 /*
 |--------------------------------------------------------------------------
@@ -491,6 +450,13 @@ $text = [
         "users" => "Utilisateurs",
         "logout" => "Déconnexion",
         "year" => "Année",
+        "period_type" => "Période",
+        "daily" => "Quotidien",
+        "weekly" => "Hebdomadaire",
+        "yearly" => "Annuel",
+        "choose_date" => "Choisir une date",
+        "choose_week" => "Choisir une semaine (samedi à jeudi)",
+        "selected_period" => "Période sélectionnée",
 
         "total_sales" => "Total des ventes conservées",
         "sales_count" => "Nombre de ventes",
@@ -503,7 +469,7 @@ $text = [
         "gross_profit" => "Bénéfice brut",
         "sayyar" => "Sayyar",
 
-        "chart_title" => "Évolution mensuelle",
+        "chart_title" => "Évolution de la période",
         "sales_chart" => "Ventes conservées",
         "profit_chart" => "Bénéfices nets",
 
@@ -529,7 +495,7 @@ $text = [
         "cancelled" => "Annulée",
         "cancellation_reason" => "Motif d'annulation",
 
-        "no_sales" => "Aucune vente pour cette année.",
+        "no_sales" => "Aucune vente pour cette période.",
         "no_details" => "Aucun détail disponible.",
 
         "unknown_seller" => "Utilisateur inconnu",
@@ -569,6 +535,13 @@ $text = [
         "users" => "المستخدمون",
         "logout" => "تسجيل الخروج",
         "year" => "السنة",
+        "period_type" => "نوع الفترة",
+        "daily" => "يومي",
+        "weekly" => "أسبوعي",
+        "yearly" => "سنوي",
+        "choose_date" => "اختر التاريخ",
+        "choose_week" => "اختر أسبوعاً (من السبت إلى الخميس)",
+        "selected_period" => "الفترة المختارة",
 
         "total_sales" => "مجموع المبيعات المحتفظ بها",
         "sales_count" => "عدد عمليات البيع",
@@ -581,7 +554,7 @@ $text = [
         "gross_profit" => "الربح الخام",
         "sayyar" => "السيار",
 
-        "chart_title" => "تطور المبيعات الشهرية",
+        "chart_title" => "تطور المبيعات خلال الفترة",
         "sales_chart" => "المبيعات المحتفظ بها",
         "profit_chart" => "صافي الأرباح",
 
@@ -607,7 +580,7 @@ $text = [
         "cancelled" => "ملغاة",
         "cancellation_reason" => "سبب الإلغاء",
 
-        "no_sales" => "لا توجد مبيعات خلال هذه السنة.",
+        "no_sales" => "لا توجد مبيعات خلال هذه الفترة.",
         "no_details" => "لا توجد تفاصيل متاحة.",
 
         "unknown_seller" => "مستخدم غير معروف",
@@ -646,20 +619,6 @@ function e($value): string
 }
 
 
-$monthNames = $isArabic
-    ? [
-        "يناير", "فبراير", "مارس", "أبريل",
-        "ماي", "يونيو", "يوليوز", "غشت",
-        "شتنبر", "أكتوبر", "نونبر", "دجنبر"
-    ]
-    : [
-        "Janvier", "Février", "Mars", "Avril",
-        "Mai", "Juin", "Juillet", "Août",
-        "Septembre", "Octobre", "Novembre", "Décembre"
-    ];
-
-$chartSales = array_values($monthlySales);
-$chartProfits = array_values($monthlyProfits);
 
 ?>
 
@@ -1074,43 +1033,40 @@ $chartProfits = array_values($monthlyProfits);
     </div>
 
 
-    <!-- Filtre par année -->
-
-    <form method="GET" class="filter-card">
-
+    <!-- Choix de la période -->
+    <form method="GET" class="filter-card" id="periodFilter">
         <div>
-            <label for="year"><?= e($tr["year"]) ?></label>
-
-            <select
-                name="year"
-                id="year"
-                class="form-select"
-                onchange="this.form.submit()"
-            >
-
-                <?php for ($y = $currentYear; $y >= 2000; $y--): ?>
-
-                    <option
-                        value="<?= $y ?>"
-                        <?= $year === $y ? "selected" : "" ?>
-                    >
-                        <?= $y ?>
-                    </option>
-
-                <?php endfor; ?>
-
+            <label for="mode"><?= e($tr["period_type"]) ?></label>
+            <select name="mode" id="mode" class="form-select" onchange="this.form.submit()">
+                <option value="daily" <?= $mode === "daily" ? "selected" : "" ?>><?= e($tr["daily"]) ?></option>
+                <option value="weekly" <?= $mode === "weekly" ? "selected" : "" ?>><?= e($tr["weekly"]) ?></option>
+                <option value="yearly" <?= $mode === "yearly" ? "selected" : "" ?>><?= e($tr["yearly"]) ?></option>
             </select>
         </div>
-
-        <div>
-            <span class="text-muted">
-                <?= e($tr["year"]) ?> :
-                <strong><?= $year ?></strong>
-            </span>
-        </div>
-
+        <?php if ($mode === "daily"): ?>
+            <div>
+                <label for="date"><?= e($tr["choose_date"]) ?></label>
+                <input type="date" class="form-control" id="date" name="date" value="<?= e($selectedDate) ?>" onchange="this.form.submit()">
+            </div>
+            <div class="text-muted small align-self-end"><?= e($tr["selected_period"]) ?>: <strong><?= e($selectedDate) ?></strong></div>
+        <?php elseif ($mode === "weekly"): ?>
+            <div>
+                <label for="week_start"><?= e($tr["choose_week"]) ?></label>
+                <input type="date" class="form-control" id="week_start" name="week_start" value="<?= e($weekStart) ?>" onchange="this.form.submit()">
+            </div>
+            <div class="text-muted small align-self-end"><?= e($tr["selected_period"]) ?>: <strong><?= e($weekObject->format("d/m/Y")) ?> - <?= e($weekObject->modify("+5 days")->format("d/m/Y")) ?></strong></div>
+        <?php else: ?>
+            <div>
+                <label for="year"><?= e($tr["year"]) ?></label>
+                <select name="year" id="year" class="form-select" onchange="this.form.submit()">
+                    <?php for ($y = $currentYear; $y >= 2000; $y--): ?>
+                        <option value="<?= $y ?>" <?= $year === $y ? "selected" : "" ?>><?= $y ?></option>
+                    <?php endfor; ?>
+                </select>
+            </div>
+            <div class="text-muted small align-self-end"><?= e($tr["selected_period"]) ?>: <strong><?= $year ?></strong></div>
+        <?php endif; ?>
     </form>
-
 
     <!-- Statistiques -->
 
@@ -1234,7 +1190,7 @@ $chartProfits = array_values($monthlyProfits);
                 <h4><?= e($tr["no_sales"]) ?></h4>
 
                 <p class="mb-0">
-                    <?= $year ?>
+                    <?php if ($mode === "yearly"): ?><?= $year ?><?php elseif ($mode === "daily"): ?><?= e($selectedDate) ?><?php else: ?><?= e($weekStart) ?><?php endif; ?>
                 </p>
 
             </div>
@@ -1485,7 +1441,7 @@ $chartProfits = array_values($monthlyProfits);
 
                                 <a
                                     class="page-link"
-                                    href="?year=<?= $year ?>&page=<?= $page - 1 ?>"
+                                    href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page - 1]))) ?>"
                                 >
                                     <?= e($tr["previous"]) ?>
                                 </a>
@@ -1513,7 +1469,7 @@ $chartProfits = array_values($monthlyProfits);
 
                                 <a
                                     class="page-link"
-                                    href="?year=<?= $year ?>&page=<?= $page + 1 ?>"
+                                    href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page + 1]))) ?>"
                                 >
                                     <?= e($tr["next"]) ?>
                                 </a>
@@ -1539,7 +1495,7 @@ $chartProfits = array_values($monthlyProfits);
 
 <script>
 
-const monthLabels = <?= json_encode($monthNames, JSON_UNESCAPED_UNICODE) ?>;
+const monthLabels = <?= json_encode($chartLabels, JSON_UNESCAPED_UNICODE) ?>;
 
 const salesData = <?= json_encode($chartSales) ?>;
 
