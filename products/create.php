@@ -16,6 +16,7 @@ $translations = [
         "brand" => "Marque",
         "description" => "Description",
         "product_image" => "Image du produit",
+        "take_photo" => "Prendre une photo",
         "image_help" => "Image facultative. JPG, PNG ou WebP (5 Mo maximum).",
         "image_error" => "Image invalide. Choisissez JPG, PNG ou WebP de 5 Mo maximum.",
         "image_upload_error" => "Impossible d'envoyer l'image. Vérifiez la configuration Cloudinary.",
@@ -72,6 +73,7 @@ $translations = [
         "brand" => "الماركة",
         "description" => "الوصف",
         "product_image" => "صورة المنتج",
+        "take_photo" => "التقاط صورة بالكاميرا",
         "image_help" => "الصورة اختيارية. JPG أو PNG أو WebP (5 ميغابايت كحد أقصى).",
         "image_error" => "الصورة غير صالحة. اختر JPG أو PNG أو WebP بحجم لا يتجاوز 5 ميغابايت.",
         "image_upload_error" => "تعذر رفع الصورة. تحقق من إعدادات Cloudinary.",
@@ -395,8 +397,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                         if ($e instanceof RuntimeException) {
                             $error = $e->getMessage();
-                        } elseif ($imageWasUploaded) {
-                            $error = $tr["general_error"];
                         } else {
                             $error = $tr["general_error"];
                         }
@@ -427,6 +427,7 @@ $jsTranslations = json_encode(
 <title><?= e($tr["title"]) ?> | SmartStock</title>
 
 <link rel="stylesheet" href="../assets/css/style.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
 <style>
 .form-container {
@@ -471,19 +472,85 @@ $jsTranslations = json_encode(
     background: #fafafa;
 }
 
-.image-preview {
-    display: none;
-    margin-top: 12px;
-    max-width: 220px;
-    max-height: 180px;
-    object-fit: contain;
-    border-radius: 10px;
-    border: 1px solid #eee;
-}
-
 .help-text {
     color: #777;
     font-size: 13px;
+}
+
+/* تصميم خانة صورة المنتج */
+.product-image-box {
+    margin-top: 8px;
+    padding: 24px;
+    border: 2px dashed #c9c5ff;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #faf9ff, #f4f2ff);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 13px;
+    transition: .2s ease;
+}
+
+.product-image-box:hover {
+    border-color: #6c63ff;
+    background: #f5f3ff;
+}
+
+.product-image-icon {
+    width: 65px;
+    height: 65px;
+    border-radius: 50%;
+    background: #eceaff;
+    color: #6c63ff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 27px;
+}
+
+.product-image-box strong {
+    color: #333;
+    font-size: 16px;
+}
+
+.product-image-box input[type="file"] {
+    width: 100%;
+    max-width: 360px;
+    padding: 10px;
+    background: white;
+    border: 1px solid #e3e0ff;
+    border-radius: 9px;
+    font-size: 13px;
+}
+
+.image-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    width: 100%;
+}
+
+.image-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 43px;
+}
+
+.image-preview {
+    display: none;
+    width: 200px;
+    height: 170px;
+    max-width: 100%;
+    margin-top: 8px;
+    object-fit: contain;
+    background: white;
+    border: 2px solid #e7e4ff;
+    border-radius: 12px;
+    padding: 6px;
 }
 
 .variant {
@@ -597,6 +664,18 @@ $jsTranslations = json_encode(
     .form-card {
         padding: 16px;
     }
+
+    .product-image-box {
+        padding: 16px;
+    }
+
+    .image-actions {
+        flex-direction: column;
+    }
+
+    .image-actions button {
+        width: 100%;
+    }
 }
 </style>
 </head>
@@ -677,23 +756,55 @@ $jsTranslations = json_encode(
                 <textarea name="description" rows="3"><?= e($_POST["description"] ?? "") ?></textarea>
             </div>
 
+            <!-- صورة المنتج -->
             <div class="field" style="margin-top:16px">
-                <label for="product-image"><?= e($tr["product_image"]) ?></label>
 
-                <input
-                    type="file"
-                    name="product_image"
-                    id="product-image"
-                    accept="image/jpeg,image/png,image/webp"
-                >
+                <label for="product-image">
+                    <?= e($tr["product_image"]) ?>
+                </label>
 
-                <span class="help-text"><?= e($tr["image_help"]) ?></span>
+                <div class="product-image-box">
 
-                <img
-                    id="image-preview"
-                    class="image-preview"
-                    alt="Product preview"
-                >
+                    <div class="product-image-icon">
+                        <i class="fa-solid fa-image"></i>
+                    </div>
+
+                    <strong>
+                        <?= $isArabic ? "أضف صورة المنتج" : "Ajouter une image du produit" ?>
+                    </strong>
+
+                    <span class="help-text">
+                        <?= e($tr["image_help"]) ?>
+                    </span>
+
+                    <div class="image-actions">
+
+                        <button
+                            type="button"
+                            class="secondary-button"
+                            id="take-product-photo"
+                        >
+                            <i class="fa-solid fa-camera"></i>
+                            <?= e($tr["take_photo"]) ?>
+                        </button>
+
+                    </div>
+
+                    <input
+                        type="file"
+                        name="product_image"
+                        id="product-image"
+                        accept="image/jpeg,image/png,image/webp"
+                    >
+
+                    <img
+                        id="image-preview"
+                        class="image-preview"
+                        alt="Product preview"
+                    >
+
+                </div>
+
             </div>
 
         </div>
@@ -837,8 +948,20 @@ const closeScannerButton = document.getElementById("close-scanner");
 
 const productImageInput = document.getElementById("product-image");
 const imagePreview = document.getElementById("image-preview");
+const takePhotoButton = document.getElementById("take-product-photo");
 
 let previewUrl = null;
+
+// تصوير صورة المنتج مباشرة بالكاميرا
+takePhotoButton.addEventListener("click", () => {
+    productImageInput.setAttribute("capture", "environment");
+    productImageInput.click();
+});
+
+// اختيار صورة من الجهاز أو المعرض
+productImageInput.addEventListener("click", () => {
+    // لا نغيّر capture هنا حتى يبقى اختيار المعرض متاحاً
+});
 
 // معاينة صورة المنتج
 productImageInput.addEventListener("change", () => {
@@ -866,6 +989,7 @@ productImageInput.addEventListener("change", () => {
         alert(T.image_error);
         productImageInput.value = "";
         imagePreview.style.display = "none";
+        imagePreview.removeAttribute("src");
         return;
     }
 
@@ -878,33 +1002,25 @@ productImageInput.addEventListener("change", () => {
 const supportedFormats = Html5QrcodeSupportedFormats;
 
 const formatNames = [
-    // EAN و UPC
     "EAN_13",
     "EAN_8",
     "UPC_A",
     "UPC_E",
     "UPC_EAN_EXTENSION",
-
-    // الأكواد الخطية
     "CODE_128",
     "CODE_39",
     "CODE_93",
     "CODABAR",
     "ITF",
-
-    // الأكواد ثنائية الأبعاد
     "DATA_MATRIX",
     "QR_CODE",
     "AZTEC",
     "PDF_417",
     "MAXICODE",
-
-    // RSS
     "RSS_14",
     "RSS_EXPANDED"
 ];
 
-// نضيف فقط الأنواع الموجودة في المكتبة
 const barcodeFormats = formatNames
     .filter(name => supportedFormats[name] !== undefined)
     .map(name => supportedFormats[name]);
