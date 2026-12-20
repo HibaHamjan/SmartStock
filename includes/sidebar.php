@@ -178,7 +178,7 @@ $sidebarItems = [
         "key" => "stock_history"
     ],
     [
-        "path" => "admin/add_user.php",
+        "path" => "add_user.php",
         "icon" => "♙",
         "key" => "users"
     ]
