@@ -2,6 +2,7 @@
 require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
 require_once __DIR__ . "/../includes/languages.php";
+ require_once __DIR__ . "/../includes/sidebar.php"; 
 
 $isArabic = $lang === "ar";
 
@@ -314,6 +315,8 @@ $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
 <body>
 
 <div class="container-main">
+    <div class="ss-with-sidebar">
+
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
 
@@ -530,7 +533,8 @@ $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <?php endif; ?>
 
     </div>
-
+    
+</div>
 </div>
 
 </body>

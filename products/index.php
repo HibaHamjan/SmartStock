@@ -1,10 +1,12 @@
 <?php
-
 require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
+
 require_once __DIR__ . "/../includes/languages.php";
 
-$isArabic = $lang === "ar";
+require_once __DIR__ . "/../includes/sidebar.php";
+
+$isArabic = ($lang === "ar");
 
 $tr = [
     "fr" => [
@@ -106,11 +108,8 @@ $sql = "
         p.brand,
         p.description,
         c.name AS category_name,
-
         COUNT(v.id) AS variants_count,
-
         COALESCE(SUM(v.quantity), 0) AS total_quantity,
-
         COALESCE(
             SUM(
                 CASE
@@ -119,25 +118,19 @@ $sql = "
                 END
             ), 0
         ) AS low_stock_count
-
     FROM products p
-
     LEFT JOIN categories c
         ON c.id = p.category_id
-
     LEFT JOIN product_variants v
         ON v.product_id = p.id
         AND v.active = 1
-
     WHERE " . implode(" AND ", $where) . "
-
     GROUP BY
         p.id,
         p.name,
         p.brand,
         p.description,
         c.name
-
     ORDER BY p.created_at DESC
 ";
 
@@ -146,9 +139,8 @@ $stmt->execute($params);
 $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 function e($value) {
-    return htmlspecialchars((string)$value, ENT_QUOTES, "UTF-8");
+    return htmlspecialchars((string)($value ?? ""), ENT_QUOTES, "UTF-8");
 }
-
 ?>
 
 <!DOCTYPE html>
@@ -173,6 +165,12 @@ function e($value) {
             color: #263238;
             direction: <?= $isArabic ? "rtl" : "ltr" ?>;
             text-align: <?= $isArabic ? "right" : "left" ?>;
+        }
+
+        /* Espace réservé au sidebar */
+        .ss-with-sidebar {
+            margin-inline-start: 258px;
+            min-height: 100vh;
         }
 
         .container {
@@ -257,6 +255,12 @@ function e($value) {
             text-align: inherit;
         }
 
+        input:focus, select:focus {
+            outline: none;
+            border-color: #6c63ff;
+            box-shadow: 0 0 0 3px rgba(108, 99, 255, .12);
+        }
+
         .table-container {
             background: white;
             border-radius: 12px;
@@ -316,6 +320,12 @@ function e($value) {
             font-size: 14px;
         }
 
+        @media(max-width: 900px) {
+            .ss-with-sidebar {
+                margin-inline-start: 0;
+            }
+        }
+
         @media(max-width: 600px) {
             body {
                 padding: 12px;
@@ -339,160 +349,163 @@ function e($value) {
 
 <body>
 
-<div class="container">
+<div class="ss-with-sidebar">
 
-    <div class="header">
+    <div class="container">
 
-        <div>
-            <h1><?= e($tr["title"]) ?></h1>
+        <div class="header">
 
-            <p class="subtitle">
-                <?= e($tr["subtitle"]) ?>
-            </p>
-        </div>
+            <div>
+                <h1><?= e($tr["title"]) ?></h1>
 
-        <div class="header-actions">
-
-            <a href="../admin/index.php" class="btn btn-secondary">
-                <?= e($tr["dashboard"]) ?>
-            </a>
-
-            <a href="create.php" class="btn btn-primary">
-                <?= e($tr["add_product"]) ?>
-            </a>
-
-        </div>
-
-    </div>
-
-    <form method="GET" class="filters">
-
-        <input
-            type="search"
-            name="q"
-            placeholder="<?= e($tr["search_placeholder"]) ?>"
-            value="<?= e($q) ?>"
-        >
-
-        <select name="category">
-
-            <option value="0">
-                <?= e($tr["all_categories"]) ?>
-            </option>
-
-            <?php foreach ($categories as $category): ?>
-
-                <option
-                    value="<?= (int)$category["id"] ?>"
-                    <?= $categoryId === (int)$category["id"] ? "selected" : "" ?>
-                >
-                    <?= e($category["name"]) ?>
-                </option>
-
-            <?php endforeach; ?>
-
-        </select>
-
-        <button type="submit" class="btn btn-primary">
-            <?= e($tr["search"]) ?>
-        </button>
-
-        <a href="index.php" class="btn btn-secondary">
-            <?= e($tr["reset"]) ?>
-        </a>
-
-    </form>
-
-    <div class="count">
-        <?= count($products) ?>
-        <?= e($tr["found"]) ?>
-    </div>
-
-    <div class="table-container">
-
-        <?php if (empty($products)): ?>
-
-            <div class="empty">
-                <h3><?= e($tr["empty_title"]) ?></h3>
-
-                <p><?= e($tr["empty_text"]) ?></p>
+                <p class="subtitle">
+                    <?= e($tr["subtitle"]) ?>
+                </p>
             </div>
 
-        <?php else: ?>
+            <div class="header-actions">
 
-            <table>
+                <a href="../admin/index.php" class="btn btn-secondary">
+                    <?= e($tr["dashboard"]) ?>
+                </a>
 
-                <thead>
-                    <tr>
-                        <th><?= e($tr["product"]) ?></th>
-                        <th><?= e($tr["category"]) ?></th>
-                        <th><?= e($tr["brand"]) ?></th>
-                        <th><?= e($tr["variants"]) ?></th>
-                        <th><?= e($tr["quantity"]) ?></th>
-                        <th><?= e($tr["stock_status"]) ?></th>
-                    </tr>
-                </thead>
+                <a href="create.php" class="btn btn-primary">
+                    <?= e($tr["add_product"]) ?>
+                </a>
 
-                <tbody>
+            </div>
 
-                    <?php foreach ($products as $product): ?>
+        </div>
 
+        <form method="GET" class="filters">
+
+            <input
+                type="search"
+                name="q"
+                placeholder="<?= e($tr["search_placeholder"]) ?>"
+                value="<?= e($q) ?>"
+            >
+
+            <select name="category">
+
+                <option value="0">
+                    <?= e($tr["all_categories"]) ?>
+                </option>
+
+                <?php foreach ($categories as $category): ?>
+
+                    <option
+                        value="<?= (int)$category["id"] ?>"
+                        <?= $categoryId === (int)$category["id"] ? "selected" : "" ?>
+                    >
+                        <?= e($category["name"]) ?>
+                    </option>
+
+                <?php endforeach; ?>
+
+            </select>
+
+            <button type="submit" class="btn btn-primary">
+                <?= e($tr["search"]) ?>
+            </button>
+
+            <a href="index.php" class="btn btn-secondary">
+                <?= e($tr["reset"]) ?>
+            </a>
+
+        </form>
+
+        <div class="count">
+            <?= count($products) ?>
+            <?= e($tr["found"]) ?>
+        </div>
+
+        <div class="table-container">
+
+            <?php if (empty($products)): ?>
+
+                <div class="empty">
+                    <h3><?= e($tr["empty_title"]) ?></h3>
+                    <p><?= e($tr["empty_text"]) ?></p>
+                </div>
+
+            <?php else: ?>
+
+                <table>
+
+                    <thead>
                         <tr>
-
-                            <td>
-                                <a
-                                    href="show.php?id=<?= (int)$product["id"] ?>"
-                                    style="color:#6c63ff;text-decoration:none;font-weight:bold;"
-                                >
-                                    <?= e($product["name"]) ?>
-                                </a>
-                            </td>
-
-                            <td>
-                                <?= e($product["category_name"] ?? $tr["no_category"]) ?>
-                            </td>
-
-                            <td>
-                                <?= e($product["brand"] ?: "-") ?>
-                            </td>
-
-                            <td>
-                                <?= (int)$product["variants_count"] ?>
-                            </td>
-
-                            <td>
-                                <strong>
-                                    <?= (int)$product["total_quantity"] ?>
-                                </strong>
-                            </td>
-
-                            <td>
-
-                                <?php if ((int)$product["low_stock_count"] > 0): ?>
-
-                                    <span class="badge badge-low">
-                                        <?= e($tr["low_stock"]) ?>
-                                    </span>
-
-                                <?php else: ?>
-
-                                    <span class="badge badge-normal">
-                                        <?= e($tr["normal"]) ?>
-                                    </span>
-
-                                <?php endif; ?>
-
-                            </td>
-
+                            <th><?= e($tr["product"]) ?></th>
+                            <th><?= e($tr["category"]) ?></th>
+                            <th><?= e($tr["brand"]) ?></th>
+                            <th><?= e($tr["variants"]) ?></th>
+                            <th><?= e($tr["quantity"]) ?></th>
+                            <th><?= e($tr["stock_status"]) ?></th>
                         </tr>
+                    </thead>
 
-                    <?php endforeach; ?>
+                    <tbody>
 
-                </tbody>
+                        <?php foreach ($products as $product): ?>
 
-            </table>
+                            <tr>
 
-        <?php endif; ?>
+                                <td>
+                                    <a
+                                        href="show.php?id=<?= (int)$product["id"] ?>"
+                                        style="color:#6c63ff;text-decoration:none;font-weight:bold;"
+                                    >
+                                        <?= e($product["name"]) ?>
+                                    </a>
+                                </td>
+
+                                <td>
+                                    <?= e($product["category_name"] ?? $tr["no_category"]) ?>
+                                </td>
+
+                                <td>
+                                    <?= e($product["brand"] ?: "-") ?>
+                                </td>
+
+                                <td>
+                                    <?= (int)$product["variants_count"] ?>
+                                </td>
+
+                                <td>
+                                    <strong>
+                                        <?= (int)$product["total_quantity"] ?>
+                                    </strong>
+                                </td>
+
+                                <td>
+
+                                    <?php if ((int)$product["low_stock_count"] > 0): ?>
+
+                                        <span class="badge badge-low">
+                                            <?= e($tr["low_stock"]) ?>
+                                        </span>
+
+                                    <?php else: ?>
+
+                                        <span class="badge badge-normal">
+                                            <?= e($tr["normal"]) ?>
+                                        </span>
+
+                                    <?php endif; ?>
+
+                                </td>
+
+                            </tr>
+
+                        <?php endforeach; ?>
+
+                    </tbody>
+
+                </table>
+
+            <?php endif; ?>
+
+        </div>
 
     </div>
 
