@@ -1,26 +1,205 @@
 <?php
 /**
- * SmartStock shared sidebar
- * Include from pages inside /admin/.
- * Requires: $lang ("ar" or "fr").
+ * SmartStock - Shared Sidebar
+ * Compatible with admin, products, categories, vendeur and stock pages.
+ * Requires: $lang = "ar" or "fr"
  */
 
-$sidebarLang = isset($lang) && $lang === "ar" ? "ar" : "fr";
-$sidebarIsArabic = $sidebarLang === "ar";
-$sidebarCurrent = basename($_SERVER["PHP_SELF"] ?? "index.php");
+$sidebarLang = (isset($lang) && $lang === "ar") ? "ar" : "fr";
+$sidebarIsArabic = ($sidebarLang === "ar");
+
+/*
+|--------------------------------------------------------------------------
+| Base URL
+|--------------------------------------------------------------------------
+| Detect application base path automatically.
+| Example: /SmartStock
+*/
+
+$sidebarScript = str_replace(
+    "\\",
+    "/",
+    $_SERVER["SCRIPT_NAME"] ?? ""
+);
+
+$sidebarFolders = [
+    "/admin/",
+    "/products/",
+    "/categories/",
+    "/vendeur/",
+    "/stock/"
+];
+
+$sidebarBase = rtrim(dirname($sidebarScript), "/");
+
+foreach ($sidebarFolders as $folder) {
+    if (strpos($sidebarScript, $folder) !== false) {
+        $sidebarBase = substr(
+            $sidebarScript,
+            0,
+            strpos($sidebarScript, $folder)
+        );
+        break;
+    }
+}
+
+$sidebarBase = rtrim($sidebarBase, "/");
+
+if ($sidebarBase === "/" || $sidebarBase === ".") {
+    $sidebarBase = "";
+}
+
+/*
+|--------------------------------------------------------------------------
+| URL helper
+|--------------------------------------------------------------------------
+*/
+
+$sidebarUrl = function ($path) use ($sidebarBase) {
+    return $sidebarBase . "/" . ltrim($path, "/");
+};
+
+/*
+|--------------------------------------------------------------------------
+| Current page
+|--------------------------------------------------------------------------
+*/
+
+$sidebarCurrent = parse_url(
+    $_SERVER["SCRIPT_NAME"] ?? "",
+    PHP_URL_PATH
+);
+
+$sidebarCurrent = rtrim($sidebarCurrent, "/");
+
+if ($sidebarCurrent === "") {
+    $sidebarCurrent = "/";
+}
+
+/*
+|--------------------------------------------------------------------------
+| Sidebar translations
+|--------------------------------------------------------------------------
+*/
+
+$sidebarTranslations = [
+    "fr" => [
+        "brand" => "Gestion du stock et des ventes",
+        "section" => "Navigation",
+        "dashboard" => "Dashboard",
+        "low_stock" => "Stock faible",
+        "products" => "Produits",
+        "categories" => "Catégories",
+        "add_product" => "Ajouter un produit",
+        "new_sale" => "Nouvelle vente",
+        "sales_history" => "Historique des ventes",
+        "sales_reports" => "Rapports des ventes",
+        "stock_history" => "Historique des mouvements",
+        "users" => "Utilisateurs",
+        "password" => "Changer le mot de passe",
+        "logout" => "Déconnexion",
+        "open_menu" => "Ouvrir le menu",
+        "navigation" => "Navigation principale"
+    ],
+
+    "ar" => [
+        "brand" => "إدارة المخزون والمبيعات",
+        "section" => "القائمة الرئيسية",
+        "dashboard" => "لوحة التحكم",
+        "low_stock" => "المخزون المنخفض",
+        "products" => "المنتجات",
+        "categories" => "الفئات",
+        "add_product" => "إضافة منتج",
+        "new_sale" => "بيع جديد",
+        "sales_history" => "سجل المبيعات",
+        "sales_reports" => "تقارير المبيعات",
+        "stock_history" => "سجل حركات المخزون",
+        "users" => "المستخدمون",
+        "password" => "تغيير كلمة المرور",
+        "logout" => "تسجيل الخروج",
+        "open_menu" => "فتح القائمة",
+        "navigation" => "القائمة الرئيسية"
+    ]
+];
+
+$sidebarText = $sidebarTranslations[$sidebarLang];
+
+/*
+|--------------------------------------------------------------------------
+| Navigation items
+|--------------------------------------------------------------------------
+| Paths are relative to the application root.
+*/
 
 $sidebarItems = [
-    ["file" => "index.php", "icon" => "⌂", "ar" => "لوحة التحكم", "fr" => "Dashboard"],
-    ["file" => "low_stock.php", "icon" => "⚠", "ar" => "المخزون المنخفض", "fr" => "Stock faible"],
-    ["file" => "../products/index.php", "icon" => "▦", "ar" => "المنتجات", "fr" => "Produits"],
-    ["file" => "../categories/index.php", "icon" => "▤", "ar" => "الفئات", "fr" => "Catégories"],
-    ["file" => "../products/create.php", "icon" => "+", "ar" => "إضافة منتج", "fr" => "Ajouter un produit"],
-    ["file" => "../vendeur/index.php", "icon" => "＋", "ar" => "بيع جديد", "fr" => "Nouvelle vente"],
-    ["file" => "../vendeur/history.php", "icon" => "◷", "ar" => "سجل المبيعات", "fr" => "Historique des ventes"],
-    ["file" => "sales.php", "icon" => "▥", "ar" => "تقارير المبيعات", "fr" => "Rapports des ventes"],
-    ["file" => "../stock/history.php", "icon" => "⇄", "ar" => "سجل المخزون", "fr" => "Historique du stock"],
-    ["file" => "../add_user.php", "icon" => "♙", "ar" => "المستخدمون", "fr" => "Utilisateurs"],
+    [
+        "path" => "admin/index.php",
+        "icon" => "⌂",
+        "key" => "dashboard"
+    ],
+    [
+        "path" => "admin/low_stock.php",
+        "icon" => "⚠",
+        "key" => "low_stock"
+    ],
+    [
+        "path" => "products/index.php",
+        "icon" => "▦",
+        "key" => "products"
+    ],
+    [
+        "path" => "categories/index.php",
+        "icon" => "▤",
+        "key" => "categories"
+    ],
+    [
+        "path" => "products/create.php",
+        "icon" => "+",
+        "key" => "add_product"
+    ],
+    [
+        "path" => "vendeur/index.php",
+        "icon" => "＋",
+        "key" => "new_sale"
+    ],
+    [
+        "path" => "vendeur/history.php",
+        "icon" => "◷",
+        "key" => "sales_history"
+    ],
+    [
+        "path" => "admin/sales.php",
+        "icon" => "▥",
+        "key" => "sales_reports"
+    ],
+    [
+        "path" => "stock/history.php",
+        "icon" => "⇄",
+        "key" => "stock_history"
+    ],
+    [
+        "path" => "admin/add_user.php",
+        "icon" => "♙",
+        "key" => "users"
+    ]
 ];
+
+/*
+|--------------------------------------------------------------------------
+| Check active link
+|--------------------------------------------------------------------------
+*/
+
+$sidebarIsActive = function ($path) use (
+    $sidebarUrl,
+    $sidebarCurrent
+) {
+    $target = parse_url($sidebarUrl($path), PHP_URL_PATH);
+    $target = rtrim($target, "/");
+
+    return $sidebarCurrent === $target;
+};
+
 ?>
 
 <style>
@@ -33,6 +212,11 @@ $sidebarItems = [
     --ss-sidebar-text: #555269;
 }
 
+.ss-sidebar,
+.ss-sidebar * {
+    box-sizing: border-box;
+}
+
 .ss-sidebar {
     position: fixed;
     inset-block: 0;
@@ -43,7 +227,7 @@ $sidebarItems = [
     flex-direction: column;
     padding: 22px 15px;
     color: var(--ss-sidebar-text);
-    background: #ffffff;
+    background: var(--ss-sidebar-bg);
     border-inline-end: 1px solid #eeeef5;
     box-shadow: 4px 0 22px rgba(20, 20, 45, .05);
     overflow-y: auto;
@@ -51,6 +235,7 @@ $sidebarItems = [
 }
 
 /* BRAND */
+
 .ss-sidebar-brand {
     display: flex;
     align-items: center;
@@ -67,6 +252,7 @@ $sidebarItems = [
     place-items: center;
     width: 42px;
     height: 42px;
+    flex: 0 0 42px;
     border-radius: 13px;
     background: var(--ss-sidebar-accent);
     color: #ffffff;
@@ -87,7 +273,8 @@ $sidebarItems = [
     font-size: 11px;
 }
 
-/* SECTION LABEL */
+/* SECTION */
+
 .ss-sidebar-label {
     padding: 0 11px;
     margin: 3px 0 10px;
@@ -99,6 +286,7 @@ $sidebarItems = [
 }
 
 /* NAVIGATION */
+
 .ss-sidebar-nav {
     display: flex;
     flex-direction: column;
@@ -125,7 +313,8 @@ $sidebarItems = [
         box-shadow .25s ease;
 }
 
-/* HOVER MAUVE */
+/* HOVER */
+
 .ss-sidebar-link:hover {
     background: var(--ss-sidebar-hover);
     color: var(--ss-sidebar-accent);
@@ -136,7 +325,8 @@ $sidebarItems = [
     transform: translateX(-4px);
 }
 
-/* ACTIVE LINK */
+/* ACTIVE */
+
 .ss-sidebar-link.active {
     background: var(--ss-sidebar-accent);
     color: #ffffff;
@@ -149,6 +339,7 @@ $sidebarItems = [
 }
 
 /* ICON */
+
 .ss-sidebar-icon {
     display: grid;
     place-items: center;
@@ -163,7 +354,8 @@ $sidebarItems = [
     transform: scale(1.12);
 }
 
-/* BOTTOM LINKS */
+/* BOTTOM */
+
 .ss-sidebar-spacer {
     flex: 1;
     min-height: 25px;
@@ -172,15 +364,6 @@ $sidebarItems = [
 .ss-sidebar-bottom {
     padding-top: 15px;
     border-top: 1px solid #eeeef5;
-}
-
-.ss-sidebar-bottom .ss-sidebar-link {
-    color: var(--ss-sidebar-text);
-}
-
-.ss-sidebar-bottom .ss-sidebar-link:hover {
-    background: var(--ss-sidebar-hover);
-    color: var(--ss-sidebar-accent);
 }
 
 .ss-sidebar-bottom .ss-sidebar-link.logout {
@@ -192,12 +375,15 @@ $sidebarItems = [
     color: #dc3545;
 }
 
-/* PAGE CONTENT */
+/* CONTENT */
+
 .ss-with-sidebar {
     margin-inline-start: var(--ss-sidebar-width);
+    min-height: 100vh;
 }
 
 /* MOBILE */
+
 .ss-sidebar-overlay {
     display: none;
 }
@@ -223,8 +409,8 @@ $sidebarItems = [
     box-shadow: -4px 0 22px rgba(20,20,45,.05);
 }
 
-/* RESPONSIVE */
 @media (max-width: 900px) {
+
     .ss-sidebar {
         transform: translateX(-105%);
     }
@@ -254,7 +440,6 @@ $sidebarItems = [
     }
 }
 
-/* REDUCED MOTION */
 @media (prefers-reduced-motion: reduce) {
     .ss-sidebar,
     .ss-sidebar-link,
@@ -268,7 +453,7 @@ $sidebarItems = [
     type="button"
     class="ss-sidebar-toggle"
     id="ssSidebarToggle"
-    aria-label="<?= $sidebarIsArabic ? 'فتح القائمة' : 'Ouvrir le menu' ?>"
+    aria-label="<?= htmlspecialchars($sidebarText["open_menu"], ENT_QUOTES, "UTF-8") ?>"
     aria-expanded="false"
 >
     ☰
@@ -279,56 +464,45 @@ $sidebarItems = [
 <aside
     class="ss-sidebar"
     id="ssSidebar"
-    aria-label="<?= $sidebarIsArabic ? 'القائمة الجانبية' : 'Navigation principale' ?>"
+    aria-label="<?= htmlspecialchars($sidebarText["navigation"], ENT_QUOTES, "UTF-8") ?>"
 >
 
-    <!-- BRAND -->
-    <a class="ss-sidebar-brand" href="index.php">
+    <a
+        class="ss-sidebar-brand"
+        href="<?= htmlspecialchars($sidebarUrl("admin/index.php"), ENT_QUOTES, "UTF-8") ?>"
+    >
 
         <span class="ss-sidebar-logo">S</span>
 
         <span>
             <strong>SmartStock</strong>
-
-            <small>
-                <?= $sidebarIsArabic
-                    ? 'إدارة المخزون والمبيعات'
-                    : 'Gestion du stock et des ventes' ?>
-            </small>
+            <small><?= htmlspecialchars($sidebarText["brand"], ENT_QUOTES, "UTF-8") ?></small>
         </span>
 
     </a>
 
-    <!-- LABEL -->
     <div class="ss-sidebar-label">
-        <?= $sidebarIsArabic ? 'القائمة الرئيسية' : 'Navigation' ?>
+        <?= htmlspecialchars($sidebarText["section"], ENT_QUOTES, "UTF-8") ?>
     </div>
 
-    <!-- LINKS -->
     <nav class="ss-sidebar-nav">
 
         <?php foreach ($sidebarItems as $item): ?>
 
-            <?php
-                $targetFile = basename(
-                    parse_url($item["file"], PHP_URL_PATH) ?: $item["file"]
-                );
-
-                $isActive = $sidebarCurrent === $targetFile;
-            ?>
+            <?php $isActive = $sidebarIsActive($item["path"]); ?>
 
             <a
-                class="ss-sidebar-link<?= $isActive ? ' active' : '' ?>"
-                href="<?= htmlspecialchars($item['file'], ENT_QUOTES, 'UTF-8') ?>"
-                <?= $isActive ? 'aria-current="page"' : '' ?>
+                class="ss-sidebar-link<?= $isActive ? " active" : "" ?>"
+                href="<?= htmlspecialchars($sidebarUrl($item["path"]), ENT_QUOTES, "UTF-8") ?>"
+                <?= $isActive ? 'aria-current="page"' : "" ?>
             >
 
                 <span class="ss-sidebar-icon" aria-hidden="true">
-                    <?= htmlspecialchars($item['icon'], ENT_QUOTES, 'UTF-8') ?>
+                    <?= htmlspecialchars($item["icon"], ENT_QUOTES, "UTF-8") ?>
                 </span>
 
                 <span>
-                    <?= htmlspecialchars($item[$sidebarLang], ENT_QUOTES, 'UTF-8') ?>
+                    <?= htmlspecialchars($sidebarText[$item["key"]], ENT_QUOTES, "UTF-8") ?>
                 </span>
 
             </a>
@@ -339,31 +513,22 @@ $sidebarItems = [
 
     <div class="ss-sidebar-spacer"></div>
 
-    <!-- BOTTOM LINKS -->
     <div class="ss-sidebar-bottom">
 
-        <a class="ss-sidebar-link" href="../change_password.php">
-
+        <a
+            class="ss-sidebar-link"
+            href="<?= htmlspecialchars($sidebarUrl("change_password.php"), ENT_QUOTES, "UTF-8") ?>"
+        >
             <span class="ss-sidebar-icon" aria-hidden="true">⚙</span>
-
-            <span>
-                <?= $sidebarIsArabic
-                    ? 'تغيير كلمة المرور'
-                    : 'Changer le mot de passe' ?>
-            </span>
-
+            <span><?= htmlspecialchars($sidebarText["password"], ENT_QUOTES, "UTF-8") ?></span>
         </a>
 
-        <a class="ss-sidebar-link logout" href="../logout.php">
-
+        <a
+            class="ss-sidebar-link logout"
+            href="<?= htmlspecialchars($sidebarUrl("logout.php"), ENT_QUOTES, "UTF-8") ?>"
+        >
             <span class="ss-sidebar-icon" aria-hidden="true">⇥</span>
-
-            <span>
-                <?= $sidebarIsArabic
-                    ? 'تسجيل الخروج'
-                    : 'Déconnexion' ?>
-            </span>
-
+            <span><?= htmlspecialchars($sidebarText["logout"], ENT_QUOTES, "UTF-8") ?></span>
         </a>
 
     </div>
@@ -373,48 +538,46 @@ $sidebarItems = [
 <script>
 (function () {
 
-    const sidebar = document.getElementById('ssSidebar');
-    const toggle = document.getElementById('ssSidebarToggle');
-    const overlay = document.getElementById('ssSidebarOverlay');
+    const sidebar = document.getElementById("ssSidebar");
+    const toggle = document.getElementById("ssSidebarToggle");
+    const overlay = document.getElementById("ssSidebarOverlay");
 
     if (!sidebar || !toggle || !overlay) return;
 
     function closeSidebar() {
-        sidebar.classList.remove('open');
-        overlay.classList.remove('show');
-        toggle.setAttribute('aria-expanded', 'false');
+        sidebar.classList.remove("open");
+        overlay.classList.remove("show");
+        toggle.setAttribute("aria-expanded", "false");
     }
 
-    toggle.addEventListener('click', function () {
+    toggle.addEventListener("click", function () {
 
-        const willOpen = !sidebar.classList.contains('open');
+        const willOpen = !sidebar.classList.contains("open");
 
-        sidebar.classList.toggle('open', willOpen);
-        overlay.classList.toggle('show', willOpen);
+        sidebar.classList.toggle("open", willOpen);
+        overlay.classList.toggle("show", willOpen);
 
         toggle.setAttribute(
-            'aria-expanded',
-            willOpen ? 'true' : 'false'
+            "aria-expanded",
+            willOpen ? "true" : "false"
         );
 
     });
 
-    overlay.addEventListener('click', closeSidebar);
+    overlay.addEventListener("click", closeSidebar);
 
-    document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') {
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
             closeSidebar();
         }
     });
 
-    sidebar.querySelectorAll('.ss-sidebar-link').forEach(function (link) {
+    sidebar.querySelectorAll(".ss-sidebar-link").forEach(function (link) {
 
-        link.addEventListener('click', function () {
-
+        link.addEventListener("click", function () {
             if (window.innerWidth <= 900) {
                 closeSidebar();
             }
-
         });
 
     });
