@@ -15,6 +15,10 @@ $translations = [
         "choose_category" => "Choisir une catégorie",
         "brand" => "Marque",
         "description" => "Description",
+        "product_image" => "Image du produit",
+        "image_help" => "Image facultative. JPG, PNG ou WebP (5 Mo maximum).",
+        "image_error" => "Image invalide. Choisissez JPG, PNG ou WebP de 5 Mo maximum.",
+        "image_upload_error" => "Impossible d'envoyer l'image. Vérifiez la configuration Cloudinary.",
         "variants" => "Variantes du produit",
         "variants_help" => "Chaque variante peut avoir sa propre couleur, taille, prix, quantité et code-barres.",
         "variant" => "Variante",
@@ -26,16 +30,17 @@ $translations = [
         "scan_image" => "Choisir une image",
         "purchase_price" => "Prix d'achat (DH)",
         "sale_price" => "Prix de vente (DH)",
+        "sale_price_optional" => "Facultatif",
         "quantity" => "Quantité initiale",
         "min_stock" => "Seuil d'alerte",
         "add_variant" => "+ Ajouter une variante",
         "save" => "Enregistrer le produit",
         "cancel" => "Annuler",
         "scanner_title" => "Scanner le code-barres",
-        "scanner_help" => "Placez le code-barres entier devant la caméra, bien éclairé et net.",
+        "scanner_help" => "Placez le code entier devant la caméra, bien éclairé et net.",
         "camera_preparing" => "Préparation de la caméra...",
         "camera_opening" => "Ouverture de la caméra...",
-        "camera_active" => "Caméra activée. Approchez le code-barres et gardez-le net.",
+        "camera_active" => "Caméra activée. Approchez le code et gardez-le net.",
         "camera_error" => "Impossible de lire ou démarrer la caméra : ",
         "close" => "Fermer",
         "remove" => "Supprimer",
@@ -52,8 +57,8 @@ $translations = [
         "library_error" => "La bibliothèque de lecture n'est pas chargée.",
         "library_missing" => "La bibliothèque Scanner n'est pas chargée. Vérifiez Internet.",
         "reading" => "Lecture en cours...",
-        "detected" => "Code-barres détecté : ",
-        "not_detected" => "Code-barres non détecté. Essayez une image nette, bien éclairée et cadrée.",
+        "detected" => "Code détecté : ",
+        "not_detected" => "Code non détecté. Essayez une image nette, bien éclairée et cadrée.",
         "camera_detected" => "Code détecté : "
     ],
 
@@ -66,6 +71,10 @@ $translations = [
         "choose_category" => "اختر فئة",
         "brand" => "الماركة",
         "description" => "الوصف",
+        "product_image" => "صورة المنتج",
+        "image_help" => "الصورة اختيارية. JPG أو PNG أو WebP (5 ميغابايت كحد أقصى).",
+        "image_error" => "الصورة غير صالحة. اختر JPG أو PNG أو WebP بحجم لا يتجاوز 5 ميغابايت.",
+        "image_upload_error" => "تعذر رفع الصورة. تحقق من إعدادات Cloudinary.",
         "variants" => "أنواع المنتج",
         "variants_help" => "يمكن أن يكون لكل نوع لون ومقاس وسعر وكمية ورمز شريطي خاص به.",
         "variant" => "النوع",
@@ -77,16 +86,17 @@ $translations = [
         "scan_image" => "اختيار صورة",
         "purchase_price" => "ثمن الشراء (درهم)",
         "sale_price" => "ثمن البيع (درهم)",
+        "sale_price_optional" => "اختياري",
         "quantity" => "الكمية الأولية",
         "min_stock" => "حد التنبيه",
         "add_variant" => "+ إضافة نوع آخر",
         "save" => "حفظ المنتج",
         "cancel" => "إلغاء",
         "scanner_title" => "مسح الباركود",
-        "scanner_help" => "ضع الباركود كاملاً أمام الكاميرا مع توفير إضاءة جيدة ووضوح الصورة.",
+        "scanner_help" => "ضع الرمز كاملاً أمام الكاميرا مع توفير إضاءة جيدة ووضوح الصورة.",
         "camera_preparing" => "جاري تحضير الكاميرا...",
         "camera_opening" => "جاري فتح الكاميرا...",
-        "camera_active" => "الكاميرا تعمل. قرّب الباركود وحافظ على وضوحه.",
+        "camera_active" => "الكاميرا تعمل. قرّب الرمز وحافظ على وضوحه.",
         "camera_error" => "تعذر تشغيل الكاميرا أو قراءة الرمز: ",
         "close" => "إغلاق",
         "remove" => "حذف",
@@ -103,8 +113,8 @@ $translations = [
         "library_error" => "مكتبة قراءة الباركود غير محملة.",
         "library_missing" => "مكتبة الماسح غير محملة. تحقق من اتصال الإنترنت.",
         "reading" => "جاري قراءة الباركود...",
-        "detected" => "تم التعرف على الباركود: ",
-        "not_detected" => "لم يتم التعرف على الباركود. جرب صورة واضحة ومضاءة جيداً.",
+        "detected" => "تم التعرف على الرمز: ",
+        "not_detected" => "لم يتم التعرف على الرمز. جرب صورة واضحة ومضاءة جيداً.",
         "camera_detected" => "تم التعرف على الرمز: "
     ]
 ];
@@ -168,24 +178,29 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $color = trim((string)($colors[$i] ?? ""));
                 $size = trim((string)($sizes[$i] ?? ""));
                 $purchase = $purchasePrices[$i] ?? "";
-                $sale = $salePrices[$i] ?? "";
+                $sale = trim((string)($salePrices[$i] ?? ""));
                 $quantity = $quantities[$i] ?? "";
                 $minStock = $minStocks[$i] ?? "2";
 
                 if ($barcode === "") {
-
                     $error = $tr["barcode_required"];
                     $valid = false;
                     break;
                 }
 
+                $saleIsValid = (
+                    $sale === "" ||
+                    (is_numeric($sale) && (float)$sale >= 0 && (float)$sale <= 99999999.99)
+                );
+
                 if (
-                    !is_numeric($purchase) || !is_numeric($sale) ||
+                    !is_numeric($purchase) ||
+                    !$saleIsValid ||
                     !is_numeric($quantity) || !ctype_digit((string)$quantity) ||
                     !is_numeric($minStock) || !ctype_digit((string)$minStock) ||
-                    (float)$purchase < 0 || (float)$sale < 0 ||
+                    (float)$purchase < 0 ||
                     (float)$purchase > 99999999.99 ||
-                    (float)$sale > 99999999.99 || strlen($barcode) > 100
+                    strlen($barcode) > 100
                 ) {
 
                     $error = $tr["check_values"];
@@ -198,7 +213,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     "color" => $color,
                     "size" => $size,
                     "purchase_price" => (float)$purchase,
-                    "sale_price" => (float)$sale,
+                    "sale_price" => $sale === "" ? null : (float)$sale,
                     "quantity" => (int)$quantity,
                     "min_stock" => (int)$minStock
                 ];
@@ -206,9 +221,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             if ($valid) {
 
-                try {
+                $cloudinary = null;
+                $uploadedPublicId = null;
+                $imageWasUploaded = false;
 
-                    $pdo->beginTransaction();
+                try {
 
                     $categoryId = $categoryId === ""
                         ? null
@@ -231,16 +248,73 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         }
                     }
 
+                    $imageUrl = null;
+
+                    if (isset($_FILES["product_image"])) {
+
+                        $image = $_FILES["product_image"];
+
+                        if ($image["error"] !== UPLOAD_ERR_NO_FILE) {
+
+                            if ($image["error"] !== UPLOAD_ERR_OK) {
+                                throw new RuntimeException($tr["image_error"]);
+                            }
+
+                            if (
+                                !is_uploaded_file($image["tmp_name"]) ||
+                                $image["size"] > 5 * 1024 * 1024
+                            ) {
+                                throw new RuntimeException($tr["image_error"]);
+                            }
+
+                            $finfo = new finfo(FILEINFO_MIME_TYPE);
+                            $mimeType = $finfo->file($image["tmp_name"]);
+
+                            $allowedTypes = [
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp"
+                            ];
+
+                            if (!in_array($mimeType, $allowedTypes, true)) {
+                                throw new RuntimeException($tr["image_error"]);
+                            }
+
+                            $cloudinary = require __DIR__ . "/../config/cloudinary.php";
+
+                            $uploadResult = $cloudinary->uploadApi()->upload(
+                                $image["tmp_name"],
+                                [
+                                    "folder" => "smartstock/products",
+                                    "resource_type" => "image"
+                                ]
+                            );
+
+                            $imageUrl = $uploadResult["secure_url"] ?? null;
+                            $uploadedPublicId = $uploadResult["public_id"] ?? null;
+
+                            if (!$imageUrl || !$uploadedPublicId) {
+                                throw new RuntimeException($tr["image_upload_error"]);
+                            }
+
+                            $imageWasUploaded = true;
+                        }
+                    }
+
+                    $pdo->beginTransaction();
+
                     $stmt = $pdo->prepare("
-                        INSERT INTO products (category_id, name, brand, description)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO products
+                        (category_id, name, brand, description, image_url)
+                        VALUES (?, ?, ?, ?, ?)
                     ");
 
                     $stmt->execute([
                         $categoryId,
                         $name,
                         $brand !== "" ? $brand : null,
-                        $description !== "" ? $description : null
+                        $description !== "" ? $description : null,
+                        $imageUrl
                     ]);
 
                     $productId = (int)$pdo->lastInsertId();
@@ -300,6 +374,17 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         $pdo->rollBack();
                     }
 
+                    if ($cloudinary && $uploadedPublicId && $imageWasUploaded) {
+                        try {
+                            $cloudinary->uploadApi()->destroy(
+                                $uploadedPublicId,
+                                ["resource_type" => "image"]
+                            );
+                        } catch (Throwable $deleteError) {
+                            error_log($deleteError->getMessage());
+                        }
+                    }
+
                     if ($e instanceof PDOException && $e->getCode() === "23000") {
 
                         $error = $tr["duplicate_barcode"];
@@ -307,9 +392,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     } else {
 
                         error_log($e->getMessage());
-                        $error = $e instanceof RuntimeException
-                            ? $e->getMessage()
-                            : $tr["general_error"];
+
+                        if ($e instanceof RuntimeException) {
+                            $error = $e->getMessage();
+                        } elseif ($imageWasUploaded) {
+                            $error = $tr["general_error"];
+                        } else {
+                            $error = $tr["general_error"];
+                        }
                     }
                 }
             }
@@ -375,6 +465,25 @@ $jsTranslations = json_encode(
     border-radius: 8px;
     box-sizing: border-box;
     text-align: inherit;
+}
+
+.field input[type="file"] {
+    background: #fafafa;
+}
+
+.image-preview {
+    display: none;
+    margin-top: 12px;
+    max-width: 220px;
+    max-height: 180px;
+    object-fit: contain;
+    border-radius: 10px;
+    border: 1px solid #eee;
+}
+
+.help-text {
+    color: #777;
+    font-size: 13px;
 }
 
 .variant {
@@ -494,6 +603,10 @@ $jsTranslations = json_encode(
 
 <body>
 
+<?php require_once __DIR__ . "/../includes/sidebar.php"; ?>
+
+<main class="ss-with-sidebar">
+
 <div class="form-container">
 
     <h1><?= e($tr["title"]) ?></h1>
@@ -504,7 +617,7 @@ $jsTranslations = json_encode(
         <div class="error-message"><?= e($error) ?></div>
     <?php endif; ?>
 
-    <form method="POST" id="product-form">
+    <form method="POST" id="product-form" enctype="multipart/form-data">
 
         <input
             type="hidden"
@@ -520,7 +633,6 @@ $jsTranslations = json_encode(
 
                 <div class="field">
                     <label><?= e($tr["product_name"]) ?> *</label>
-
                     <input
                         type="text"
                         name="name"
@@ -531,33 +643,25 @@ $jsTranslations = json_encode(
                 </div>
 
                 <div class="field">
-
                     <label><?= e($tr["category"]) ?></label>
-
                     <select name="category_id">
-
                         <option value="">
                             <?= e($tr["choose_category"]) ?>
                         </option>
 
                         <?php foreach ($categories as $category): ?>
-
                             <option
                                 value="<?= (int)$category["id"] ?>"
                                 <?= (string)($_POST["category_id"] ?? "") === (string)$category["id"] ? "selected" : "" ?>
                             >
                                 <?= e($category["name"]) ?>
                             </option>
-
                         <?php endforeach; ?>
-
                     </select>
                 </div>
 
                 <div class="field">
-
                     <label><?= e($tr["brand"]) ?></label>
-
                     <input
                         type="text"
                         name="brand"
@@ -569,11 +673,27 @@ $jsTranslations = json_encode(
             </div>
 
             <div class="field" style="margin-top:16px">
-
                 <label><?= e($tr["description"]) ?></label>
-
                 <textarea name="description" rows="3"><?= e($_POST["description"] ?? "") ?></textarea>
+            </div>
 
+            <div class="field" style="margin-top:16px">
+                <label for="product-image"><?= e($tr["product_image"]) ?></label>
+
+                <input
+                    type="file"
+                    name="product_image"
+                    id="product-image"
+                    accept="image/jpeg,image/png,image/webp"
+                >
+
+                <span class="help-text"><?= e($tr["image_help"]) ?></span>
+
+                <img
+                    id="image-preview"
+                    class="image-preview"
+                    alt="Product preview"
+                >
             </div>
 
         </div>
@@ -581,7 +701,6 @@ $jsTranslations = json_encode(
         <div class="form-card">
 
             <h2><?= e($tr["variants"]) ?></h2>
-
             <p><?= e($tr["variants_help"]) ?></p>
 
             <div id="variants-container">
@@ -605,7 +724,6 @@ $jsTranslations = json_encode(
                         </div>
 
                         <div class="field">
-
                             <label><?= e($tr["barcode"]) ?> *</label>
 
                             <input
@@ -616,7 +734,6 @@ $jsTranslations = json_encode(
                             >
 
                             <div class="barcode-buttons">
-
                                 <button type="button" class="secondary-button scan-camera">
                                     <?= e($tr["scan_camera"]) ?>
                                 </button>
@@ -626,9 +743,7 @@ $jsTranslations = json_encode(
                                 </button>
 
                                 <input type="file" class="barcode-image" accept="image/*" hidden>
-
                             </div>
-
                         </div>
 
                         <div class="field">
@@ -637,8 +752,11 @@ $jsTranslations = json_encode(
                         </div>
 
                         <div class="field">
-                            <label><?= e($tr["sale_price"]) ?> *</label>
-                            <input type="number" name="sale_price[]" min="0" step="0.01" required>
+                            <label>
+                                <?= e($tr["sale_price"]) ?>
+                                <span class="help-text">(<?= e($tr["sale_price_optional"]) ?>)</span>
+                            </label>
+                            <input type="number" name="sale_price[]" min="0" step="0.01">
                         </div>
 
                         <div class="field">
@@ -652,7 +770,6 @@ $jsTranslations = json_encode(
                         </div>
 
                     </div>
-
                 </div>
 
             </div>
@@ -683,9 +800,9 @@ $jsTranslations = json_encode(
     </form>
 
 </div>
+</main>
 
 <div id="scanner-modal">
-
     <div class="scanner-box">
 
         <h3><?= e($tr["scanner_title"]) ?></h3>
@@ -705,7 +822,6 @@ $jsTranslations = json_encode(
         </button>
 
     </div>
-
 </div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
@@ -719,15 +835,79 @@ const scannerModal = document.getElementById("scanner-modal");
 const scannerMessage = document.getElementById("scanner-message");
 const closeScannerButton = document.getElementById("close-scanner");
 
-const barcodeFormats = [
-    Html5QrcodeSupportedFormats.EAN_13,
-    Html5QrcodeSupportedFormats.EAN_8,
-    Html5QrcodeSupportedFormats.UPC_A,
-    Html5QrcodeSupportedFormats.UPC_E,
-    Html5QrcodeSupportedFormats.CODE_128,
-    Html5QrcodeSupportedFormats.CODE_39,
-    Html5QrcodeSupportedFormats.ITF
+const productImageInput = document.getElementById("product-image");
+const imagePreview = document.getElementById("image-preview");
+
+let previewUrl = null;
+
+// معاينة صورة المنتج
+productImageInput.addEventListener("change", () => {
+
+    const file = productImageInput.files[0];
+
+    if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+    }
+
+    if (!file) {
+        imagePreview.style.display = "none";
+        imagePreview.removeAttribute("src");
+        return;
+    }
+
+    const allowedTypes = [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+    ];
+
+    if (!allowedTypes.includes(file.type) || file.size > 5 * 1024 * 1024) {
+        alert(T.image_error);
+        productImageInput.value = "";
+        imagePreview.style.display = "none";
+        return;
+    }
+
+    previewUrl = URL.createObjectURL(file);
+    imagePreview.src = previewUrl;
+    imagePreview.style.display = "block";
+});
+
+// أنواع الأكواد المدعومة في html5-qrcode 2.3.8
+const supportedFormats = Html5QrcodeSupportedFormats;
+
+const formatNames = [
+    // EAN و UPC
+    "EAN_13",
+    "EAN_8",
+    "UPC_A",
+    "UPC_E",
+    "UPC_EAN_EXTENSION",
+
+    // الأكواد الخطية
+    "CODE_128",
+    "CODE_39",
+    "CODE_93",
+    "CODABAR",
+    "ITF",
+
+    // الأكواد ثنائية الأبعاد
+    "DATA_MATRIX",
+    "QR_CODE",
+    "AZTEC",
+    "PDF_417",
+    "MAXICODE",
+
+    // RSS
+    "RSS_14",
+    "RSS_EXPANDED"
 ];
+
+// نضيف فقط الأنواع الموجودة في المكتبة
+const barcodeFormats = formatNames
+    .filter(name => supportedFormats[name] !== undefined)
+    .map(name => supportedFormats[name]);
 
 let html5Scanner = null;
 let activeBarcodeInput = null;
@@ -742,6 +922,7 @@ function createScanner() {
 }
 
 function fillBarcode(input, value) {
+
     if (!input) return;
 
     input.value = value;
@@ -788,7 +969,6 @@ function createVariantHtml() {
         </div>
 
         <div class="field">
-
             <label>${T.barcode} *</label>
 
             <input
@@ -799,7 +979,6 @@ function createVariantHtml() {
             >
 
             <div class="barcode-buttons">
-
                 <button type="button" class="secondary-button scan-camera">
                     ${T.scan_camera}
                 </button>
@@ -809,9 +988,7 @@ function createVariantHtml() {
                 </button>
 
                 <input type="file" class="barcode-image" accept="image/*" hidden>
-
             </div>
-
         </div>
 
         <div class="field">
@@ -820,8 +997,8 @@ function createVariantHtml() {
         </div>
 
         <div class="field">
-            <label>${T.sale_price} *</label>
-            <input type="number" name="sale_price[]" min="0" step="0.01" required>
+            <label>${T.sale_price} <span class="help-text">(${T.sale_price_optional})</span></label>
+            <input type="number" name="sale_price[]" min="0" step="0.01">
         </div>
 
         <div class="field">
@@ -837,6 +1014,7 @@ function createVariantHtml() {
     </div>`;
 }
 
+// إضافة نوع جديد
 addButton.addEventListener("click", () => {
 
     const variant = document.createElement("div");
@@ -849,6 +1027,7 @@ addButton.addEventListener("click", () => {
     updateVariantTitles();
 });
 
+// أزرار المتغيرات
 container.addEventListener("click", async (event) => {
 
     const variant = event.target.closest(".variant");
@@ -878,6 +1057,7 @@ container.addEventListener("click", async (event) => {
     }
 });
 
+// قراءة الباركود من صورة
 container.addEventListener("change", async (event) => {
 
     if (!event.target.classList.contains("barcode-image")) return;
@@ -916,7 +1096,6 @@ container.addEventListener("change", async (event) => {
     } finally {
 
         if (imageScanner) {
-
             try {
                 await imageScanner.clear();
             } catch (error) {
@@ -929,10 +1108,10 @@ container.addEventListener("change", async (event) => {
     }
 });
 
+// تشغيل الكاميرا
 async function startScanner(input) {
 
     if (typeof Html5Qrcode === "undefined") {
-
         alert(T.library_missing);
         return;
     }
@@ -995,27 +1174,22 @@ async function startScanner(input) {
     }
 }
 
+// إيقاف الكاميرا
 async function stopScanner() {
 
     if (html5Scanner) {
 
         try {
-
             if (scannerRunning) {
                 await html5Scanner.stop();
             }
-
         } catch (error) {
-
             console.warn(error);
         }
 
         try {
-
             await html5Scanner.clear();
-
         } catch (error) {
-
             console.warn(error);
         }
     }
