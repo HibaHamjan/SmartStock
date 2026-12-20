@@ -115,7 +115,6 @@ if ($mode === "daily") {
     );
 }
 
-// Les dates sont converties en UTC pour les requêtes SQL.
 $startDate = localDateToUtc($localStart);
 $endDate = localDateToUtc($localEnd);
 
@@ -125,7 +124,6 @@ $offset = ($page - 1) * $perPage;
 
 /* =========================================================
    2. STATISTIQUES DES VENTES
-   Les ventes annulées et totalement retournées sont exclues.
 ========================================================= */
 
 $returnedSql = getReturnedQuantitySql();
@@ -161,7 +159,6 @@ $statsQuery = $pdo->prepare("
 ");
 
 $statsQuery->execute([$startDate, $endDate]);
-
 $stats = $statsQuery->fetch(PDO::FETCH_ASSOC);
 
 $totalSalesCount = (int)($stats["total_count"] ?? 0);
@@ -170,7 +167,6 @@ $averageSale = (float)($stats["average_sale"] ?? 0);
 
 /* =========================================================
    3. BÉNÉFICE NET ET SAYYAR
-   Sayyar calculé par unité, comme dans api/sales.php.
 ========================================================= */
 
 $profitQuery = $pdo->prepare("
@@ -215,7 +211,6 @@ $profitQuery = $pdo->prepare("
         ), 0) AS missing_cost_lines
 
     FROM sales s
-
     INNER JOIN sale_details sd ON sd.sale_id = s.id
 
     LEFT JOIN ($returnedSql) rd
@@ -227,7 +222,6 @@ $profitQuery = $pdo->prepare("
 ");
 
 $profitQuery->execute([$startDate, $endDate]);
-
 $profitData = $profitQuery->fetch(PDO::FETCH_ASSOC);
 
 $grossProfit = (float)$profitData["gross_profit"];
@@ -237,7 +231,6 @@ $missingCostLines = (int)$profitData["missing_cost_lines"];
 
 /* =========================================================
    4. PAGINATION
-   L'historique garde aussi les ventes annulées et retournées.
 ========================================================= */
 
 $countQuery = $pdo->prepare("
@@ -432,14 +425,11 @@ if (!empty($sales)) {
 
 /* =========================================================
    7. DONNÉES DU GRAPHIQUE
-   Chaque période est calculée avec ses vraies limites locales.
-   Cela évite les erreurs de changement d'heure au Maroc.
 ========================================================= */
 
 $chartLabels = [];
 $chartSales = [];
 $chartProfits = [];
-
 $chartPeriods = [];
 
 if ($mode === "daily") {
@@ -736,63 +726,7 @@ $tr = $text[$isArabic ? "ar" : "fr"];
             color: var(--text);
             font-family: Arial, sans-serif;
             margin: 0;
-        }
-
-        .app-layout {
-            display: flex;
             min-height: 100vh;
-        }
-
-        .sidebar {
-            width: 250px;
-            flex: 0 0 250px;
-            background: #fff;
-            border-inline-end: 1px solid #ececf3;
-            padding: 24px 15px;
-            position: sticky;
-            top: 0;
-            height: 100vh;
-            overflow-y: auto;
-        }
-
-        .sidebar-brand {
-            font-size: 22px;
-            font-weight: 800;
-            color: var(--primary);
-            padding: 0 12px 22px;
-            border-bottom: 1px solid #eee;
-            margin-bottom: 18px;
-        }
-
-        .sidebar-title {
-            color: #888;
-            font-size: 12px;
-            font-weight: 700;
-            padding: 0 12px 10px;
-        }
-
-        .sidebar a {
-            display: flex;
-            align-items: center;
-            gap: 11px;
-            padding: 11px 12px;
-            margin: 4px 0;
-            border-radius: 9px;
-            color: #50515a;
-            text-decoration: none;
-            font-weight: 600;
-            font-size: 14px;
-        }
-
-        .sidebar a:hover,
-        .sidebar a.active {
-            background: #f0efff;
-            color: var(--primary);
-        }
-
-        .page-content {
-            flex: 1;
-            min-width: 0;
         }
 
         .main-container {
@@ -854,7 +788,8 @@ $tr = $text[$isArabic ? "ar" : "fr"];
             border-radius: 9px;
         }
 
-        .form-select:focus {
+        .form-select:focus,
+        .form-control:focus {
             border-color: var(--primary);
             box-shadow: 0 0 0 0.2rem rgba(108,99,255,0.15);
         }
@@ -1035,42 +970,22 @@ $tr = $text[$isArabic ? "ar" : "fr"];
             opacity: 0.85;
         }
 
+        [dir="rtl"] .table {
+            text-align: right;
+        }
+
+        [dir="rtl"] .page-header,
+        [dir="rtl"] .filter-card {
+            direction: rtl;
+        }
+
         @media (max-width: 992px) {
-            .app-layout {
-                display: block;
-            }
-
-            .sidebar {
-                width: 100%;
-                height: auto;
-                position: relative;
-                padding: 12px;
-                border-inline-end: 0;
-                border-bottom: 1px solid #ececf3;
-            }
-
-            .sidebar-brand {
-                padding: 0 8px 10px;
-                margin-bottom: 10px;
-            }
-
-            .sidebar-title {
-                display: none;
-            }
-
-            .sidebar nav {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 5px;
-            }
-
-            .sidebar a {
-                padding: 9px 10px;
-                margin: 0;
-            }
-
             .stats-grid {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .main-container {
+                padding: 24px 15px;
             }
         }
 
@@ -1094,598 +1009,593 @@ $tr = $text[$isArabic ? "ar" : "fr"];
             .chart-wrapper {
                 height: 280px;
             }
+
+            .filter-card,
+            .chart-card,
+            .history-card,
+            .stat-card {
+                padding: 16px;
+            }
         }
     </style>
 </head>
 
 <body>
 
-<div class="app-layout">
+<?php
+// Sidebar partagée : même menu et même design que les autres pages.
+require_once __DIR__ . "/../includes/sidebar.php";
+?>
 
-    <aside class="sidebar">
+<div class="ss-with-sidebar">
 
-        <div class="sidebar-brand">
-            <i class="fa-solid fa-boxes-stacked"></i> SmartStock
+    <div class="main-container">
+
+        <div class="page-header">
+
+            <div>
+                <h1>
+                    <i class="fa-solid fa-chart-line" style="color:#6c63ff;"></i>
+                    <?= e($tr["title"]) ?>
+                </h1>
+            </div>
+
+            <a href="index.php" class="back-link">
+                <i class="fa-solid fa-arrow-<?= $isArabic ? "right" : "left" ?>"></i>
+                <?= e($tr["back"]) ?>
+            </a>
+
         </div>
 
-        <div class="sidebar-title"><?= e($tr["menu"]) ?></div>
+        <!-- FILTRES -->
 
-        <nav>
-            <a href="index.php"><i class="fa-solid fa-gauge-high"></i><?= e($tr["dashboard"]) ?></a>
-            <a href="../products/index.php"><i class="fa-solid fa-box"></i><?= e($tr["products"]) ?></a>
-            <a href="../categories/index.php"><i class="fa-solid fa-tags"></i><?= e($tr["categories"]) ?></a>
-            <a href="../products/create.php"><i class="fa-solid fa-plus"></i><?= e($tr["add_product"]) ?></a>
-            <a href="../vendeur/index.php"><i class="fa-solid fa-cart-plus"></i><?= e($tr["new_sale"]) ?></a>
-            <a href="../vendeur/history.php"><i class="fa-solid fa-clock-rotate-left"></i><?= e($tr["sales_history"]) ?></a>
-            <a href="../stock/history.php"><i class="fa-solid fa-warehouse"></i><?= e($tr["stock_history"]) ?></a>
-            <a href="../add_user.php"><i class="fa-solid fa-users"></i><?= e($tr["users"]) ?></a>
-            <a class="active" href="sales.php"><i class="fa-solid fa-chart-line"></i><?= e($tr["title"]) ?></a>
-            <a href="../logout.php"><i class="fa-solid fa-right-from-bracket"></i><?= e($tr["logout"]) ?></a>
-        </nav>
+        <form method="GET" class="filter-card" id="periodFilter">
 
-    </aside>
+            <div>
+                <label for="mode"><?= e($tr["period_type"]) ?></label>
 
-    <div class="page-content">
+                <select name="mode" id="mode" class="form-select" onchange="this.form.submit()">
+                    <option value="daily" <?= $mode === "daily" ? "selected" : "" ?>>
+                        <?= e($tr["daily"]) ?>
+                    </option>
 
-        <div class="main-container">
+                    <option value="weekly" <?= $mode === "weekly" ? "selected" : "" ?>>
+                        <?= e($tr["weekly"]) ?>
+                    </option>
 
-            <div class="page-header">
-
-                <div>
-                    <h1>
-                        <i class="fa-solid fa-chart-line" style="color:#6c63ff;"></i>
-                        <?= e($tr["title"]) ?>
-                    </h1>
-                </div>
-
-                <a href="index.php" class="back-link">
-                    <i class="fa-solid fa-arrow-<?= $isArabic ? "right" : "left" ?>"></i>
-                    <?= e($tr["back"]) ?>
-                </a>
-
+                    <option value="yearly" <?= $mode === "yearly" ? "selected" : "" ?>>
+                        <?= e($tr["yearly"]) ?>
+                    </option>
+                </select>
             </div>
 
-            <!-- FILTRES -->
-
-            <form method="GET" class="filter-card" id="periodFilter">
+            <?php if ($mode === "daily"): ?>
 
                 <div>
-                    <label for="mode"><?= e($tr["period_type"]) ?></label>
+                    <label for="date"><?= e($tr["choose_date"]) ?></label>
 
-                    <select name="mode" id="mode" class="form-select" onchange="this.form.submit()">
-                        <option value="daily" <?= $mode === "daily" ? "selected" : "" ?>><?= e($tr["daily"]) ?></option>
-                        <option value="weekly" <?= $mode === "weekly" ? "selected" : "" ?>><?= e($tr["weekly"]) ?></option>
-                        <option value="yearly" <?= $mode === "yearly" ? "selected" : "" ?>><?= e($tr["yearly"]) ?></option>
-                    </select>
+                    <input
+                        type="date"
+                        class="form-control"
+                        id="date"
+                        name="date"
+                        value="<?= e($selectedDate) ?>"
+                        onchange="this.form.submit()"
+                    >
                 </div>
 
-                <?php if ($mode === "daily"): ?>
-
-                    <div>
-                        <label for="date"><?= e($tr["choose_date"]) ?></label>
-                        <input
-                            type="date"
-                            class="form-control"
-                            id="date"
-                            name="date"
-                            value="<?= e($selectedDate) ?>"
-                            onchange="this.form.submit()"
-                        >
-                    </div>
-
-                    <div class="text-muted small align-self-end">
-                        <?= e($tr["selected_period"]) ?>:
-                        <strong><?= e($selectedDate) ?></strong>
-                    </div>
-
-                <?php elseif ($mode === "weekly"): ?>
-
-                    <div>
-                        <label for="week_start"><?= e($tr["choose_week"]) ?></label>
-                        <input
-                            type="date"
-                            class="form-control"
-                            id="week_start"
-                            name="week_start"
-                            value="<?= e($weekStart) ?>"
-                            onchange="this.form.submit()"
-                        >
-                    </div>
-
-                    <div class="text-muted small align-self-end">
-                        <?= e($tr["selected_period"]) ?>:
-                        <strong>
-                            <?= e($weekObject->format("d/m/Y")) ?> -
-                            <?= e($weekObject->modify("+5 days")->format("d/m/Y")) ?>
-                        </strong>
-                    </div>
-
-                <?php else: ?>
-
-                    <div>
-                        <label for="year"><?= e($tr["year"]) ?></label>
-
-                        <select name="year" id="year" class="form-select" onchange="this.form.submit()">
-                            <?php for ($y = $currentYear; $y >= 2000; $y--): ?>
-                                <option value="<?= $y ?>" <?= $year === $y ? "selected" : "" ?>>
-                                    <?= $y ?>
-                                </option>
-                            <?php endfor; ?>
-                        </select>
-                    </div>
-
-                    <div class="text-muted small align-self-end">
-                        <?= e($tr["selected_period"]) ?>:
-                        <strong><?= $year ?></strong>
-                    </div>
-
-                <?php endif; ?>
-
-            </form>
-
-            <!-- STATISTIQUES -->
-
-            <div class="stats-grid">
-
-                <div class="stat-card">
-                    <div class="icon">
-                        <i class="fa-solid fa-money-bill-wave"></i>
-                    </div>
-
-                    <h3><?= e($tr["total_sales"]) ?></h3>
-
-                    <div class="number">
-                        <?= number_format($totalSalesAmount, 2, ",", " ") ?> DH
-                    </div>
+                <div class="text-muted small align-self-end">
+                    <?= e($tr["selected_period"]) ?>:
+                    <strong><?= e($selectedDate) ?></strong>
                 </div>
 
-                <div class="stat-card">
-                    <div class="icon">
-                        <i class="fa-solid fa-receipt"></i>
-                    </div>
+            <?php elseif ($mode === "weekly"): ?>
 
-                    <h3><?= e($tr["sales_count"]) ?></h3>
+                <div>
+                    <label for="week_start"><?= e($tr["choose_week"]) ?></label>
 
-                    <div class="number">
-                        <?= number_format($totalSalesCount, 0, ",", " ") ?>
-                    </div>
+                    <input
+                        type="date"
+                        class="form-control"
+                        id="week_start"
+                        name="week_start"
+                        value="<?= e($weekStart) ?>"
+                        onchange="this.form.submit()"
+                    >
                 </div>
 
-                <div class="stat-card">
-                    <div class="icon">
-                        <i class="fa-solid fa-chart-pie"></i>
-                    </div>
-
-                    <h3><?= e($tr["profit"]) ?></h3>
-
-                    <div class="number">
-                        <?= number_format($totalProfit, 2, ",", " ") ?> DH
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="icon">
-                        <i class="fa-solid fa-calculator"></i>
-                    </div>
-
-                    <h3><?= e($tr["average"]) ?></h3>
-
-                    <div class="number">
-                        <?= number_format($averageSale, 2, ",", " ") ?> DH
-                    </div>
-                </div>
-
-            </div>
-
-            <?php if ($missingCostLines > 0): ?>
-
-                <div class="warning-box">
-                    <i class="fa-solid fa-triangle-exclamation"></i>
-                    <?= e($tr["cost_warning"]) ?>
-                    (<?= $missingCostLines ?>)
+                <div class="text-muted small align-self-end">
+                    <?= e($tr["selected_period"]) ?>:
+                    <strong>
+                        <?= e($weekObject->format("d/m/Y")) ?> -
+                        <?= e($weekObject->modify("+5 days")->format("d/m/Y")) ?>
+                    </strong>
                 </div>
 
             <?php else: ?>
 
-                <div class="text-muted small mb-3">
-                    <i class="fa-solid fa-circle-info"></i>
-                    <?= e($tr["no_cost_warning"]) ?>
+                <div>
+                    <label for="year"><?= e($tr["year"]) ?></label>
+
+                    <select name="year" id="year" class="form-select" onchange="this.form.submit()">
+                        <?php for ($y = $currentYear; $y >= 2000; $y--): ?>
+                            <option value="<?= $y ?>" <?= $year === $y ? "selected" : "" ?>>
+                                <?= $y ?>
+                            </option>
+                        <?php endfor; ?>
+                    </select>
+                </div>
+
+                <div class="text-muted small align-self-end">
+                    <?= e($tr["selected_period"]) ?>:
+                    <strong><?= $year ?></strong>
                 </div>
 
             <?php endif; ?>
 
-            <!-- GRAPHIQUE -->
+        </form>
 
-            <div class="chart-card">
+        <!-- STATISTIQUES -->
 
-                <h2 class="section-title">
-                    <i class="fa-solid fa-chart-column" style="color:#6c63ff;"></i>
-                    <?= e($tr["chart_title"]) ?>
-                </h2>
+        <div class="stats-grid">
 
-                <div class="chart-wrapper">
-                    <canvas id="salesChart"></canvas>
+            <div class="stat-card">
+                <div class="icon">
+                    <i class="fa-solid fa-money-bill-wave"></i>
                 </div>
 
+                <h3><?= e($tr["total_sales"]) ?></h3>
+
+                <div class="number">
+                    <?= number_format($totalSalesAmount, 2, ",", " ") ?> DH
+                </div>
             </div>
 
-            <!-- HISTORIQUE -->
+            <div class="stat-card">
+                <div class="icon">
+                    <i class="fa-solid fa-receipt"></i>
+                </div>
 
-            <div class="history-card">
+                <h3><?= e($tr["sales_count"]) ?></h3>
 
-                <h2 class="section-title">
-                    <i class="fa-solid fa-clock-rotate-left" style="color:#6c63ff;"></i>
-                    <?= e($tr["history"]) ?>
-                </h2>
+                <div class="number">
+                    <?= number_format($totalSalesCount, 0, ",", " ") ?>
+                </div>
+            </div>
 
-                <?php if (empty($sales)): ?>
+            <div class="stat-card">
+                <div class="icon">
+                    <i class="fa-solid fa-chart-pie"></i>
+                </div>
 
-                    <div class="empty-state">
-                        <i class="fa-solid fa-receipt"></i>
+                <h3><?= e($tr["profit"]) ?></h3>
 
-                        <h4><?= e($tr["no_sales"]) ?></h4>
+                <div class="number">
+                    <?= number_format($totalProfit, 2, ",", " ") ?> DH
+                </div>
+            </div>
 
-                        <p class="mb-0">
-                            <?php if ($mode === "yearly"): ?>
-                                <?= $year ?>
-                            <?php elseif ($mode === "daily"): ?>
-                                <?= e($selectedDate) ?>
-                            <?php else: ?>
-                                <?= e($weekStart) ?>
-                            <?php endif; ?>
-                        </p>
-                    </div>
+            <div class="stat-card">
+                <div class="icon">
+                    <i class="fa-solid fa-calculator"></i>
+                </div>
 
-                <?php else: ?>
+                <h3><?= e($tr["average"]) ?></h3>
 
-                    <div class="table-responsive">
+                <div class="number">
+                    <?= number_format($averageSale, 2, ",", " ") ?> DH
+                </div>
+            </div>
 
-                        <table class="table table-hover">
+        </div>
 
-                            <thead>
-                                <tr>
-                                    <th><?= e($tr["sale_id"]) ?></th>
-                                    <th><?= e($tr["seller"]) ?></th>
-                                    <th><?= e($tr["date"]) ?></th>
-                                    <th><?= e($tr["status"]) ?></th>
-                                    <th><?= e($tr["original_amount"]) ?></th>
-                                    <th><?= e($tr["refund"]) ?></th>
-                                    <th><?= e($tr["amount"]) ?></th>
-                                    <th><?= e($tr["details"]) ?></th>
-                                </tr>
-                            </thead>
+        <?php if ($missingCostLines > 0): ?>
 
-                            <tbody>
+            <div class="warning-box">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <?= e($tr["cost_warning"]) ?>
+                (<?= $missingCostLines ?>)
+            </div>
 
-                            <?php foreach ($sales as $sale): ?>
+        <?php else: ?>
 
-                                <?php
-                                $isCancelled = ($sale["status"] === "cancelled");
-                                ?>
+            <div class="text-muted small mb-3">
+                <i class="fa-solid fa-circle-info"></i>
+                <?= e($tr["no_cost_warning"]) ?>
+            </div>
 
-                                <tr class="<?= $isCancelled ? "cancelled-row" : "" ?>">
+        <?php endif; ?>
 
-                                    <td>
-                                        <strong>#<?= (int)$sale["id"] ?></strong>
-                                    </td>
+        <!-- GRAPHIQUE -->
 
-                                    <td>
-                                        <?= e($sale["full_name"] ?: $tr["unknown_seller"]) ?>
-                                    </td>
+        <div class="chart-card">
 
-                                    <td>
-                                        <?= e(utcToMorocco($sale["created_at"])) ?>
-                                    </td>
+            <h2 class="section-title">
+                <i class="fa-solid fa-chart-column" style="color:#6c63ff;"></i>
+                <?= e($tr["chart_title"]) ?>
+            </h2>
 
-                                    <td>
+            <div class="chart-wrapper">
+                <canvas id="salesChart"></canvas>
+            </div>
+
+        </div>
+
+        <!-- HISTORIQUE -->
+
+        <div class="history-card">
+
+            <h2 class="section-title">
+                <i class="fa-solid fa-clock-rotate-left" style="color:#6c63ff;"></i>
+                <?= e($tr["history"]) ?>
+            </h2>
+
+            <?php if (empty($sales)): ?>
+
+                <div class="empty-state">
+                    <i class="fa-solid fa-receipt"></i>
+
+                    <h4><?= e($tr["no_sales"]) ?></h4>
+
+                    <p class="mb-0">
+                        <?php if ($mode === "yearly"): ?>
+                            <?= $year ?>
+                        <?php elseif ($mode === "daily"): ?>
+                            <?= e($selectedDate) ?>
+                        <?php else: ?>
+                            <?= e($weekStart) ?>
+                        <?php endif; ?>
+                    </p>
+                </div>
+
+            <?php else: ?>
+
+                <div class="table-responsive">
+
+                    <table class="table table-hover">
+
+                        <thead>
+                            <tr>
+                                <th><?= e($tr["sale_id"]) ?></th>
+                                <th><?= e($tr["seller"]) ?></th>
+                                <th><?= e($tr["date"]) ?></th>
+                                <th><?= e($tr["status"]) ?></th>
+                                <th><?= e($tr["original_amount"]) ?></th>
+                                <th><?= e($tr["refund"]) ?></th>
+                                <th><?= e($tr["amount"]) ?></th>
+                                <th><?= e($tr["details"]) ?></th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+
+                        <?php foreach ($sales as $sale): ?>
+
+                            <?php
+                            $isCancelled = ($sale["status"] === "cancelled");
+                            ?>
+
+                            <tr class="<?= $isCancelled ? "cancelled-row" : "" ?>">
+
+                                <td>
+                                    <strong>#<?= (int)$sale["id"] ?></strong>
+                                </td>
+
+                                <td>
+                                    <?= e($sale["full_name"] ?: $tr["unknown_seller"]) ?>
+                                </td>
+
+                                <td>
+                                    <?= e(utcToMorocco($sale["created_at"])) ?>
+                                </td>
+
+                                <td>
+
+                                    <?php if ($isCancelled): ?>
+
+                                        <span class="status-cancelled">
+                                            <?= e($tr["cancelled"]) ?>
+                                        </span>
+
+                                    <?php else: ?>
+
+                                        <span class="status-completed">
+                                            <?= e($tr["completed"]) ?>
+                                        </span>
+
+                                    <?php endif; ?>
+
+                                </td>
+
+                                <td>
+                                    <?= number_format((float)$sale["total"], 2, ",", " ") ?> DH
+                                </td>
+
+                                <td>
+                                    <?= number_format((float)$sale["returned_amount"], 2, ",", " ") ?> DH
+                                </td>
+
+                                <td>
+                                    <strong>
+                                        <?= number_format((float)$sale["retained_amount"], 2, ",", " ") ?> DH
+                                    </strong>
+                                </td>
+
+                                <td>
+
+                                    <details class="sale-details">
+
+                                        <summary><?= e($tr["details"]) ?></summary>
 
                                         <?php if ($isCancelled): ?>
 
-                                            <span class="status-cancelled">
-                                                <?= e($tr["cancelled"]) ?>
-                                            </span>
+                                            <div class="alert alert-danger mt-3 mb-2">
 
-                                        <?php else: ?>
+                                                <?= e($tr["cancelled_notice"]) ?>
 
-                                            <span class="status-completed">
-                                                <?= e($tr["completed"]) ?>
-                                            </span>
+                                                <?php if (!empty($sale["cancellation_reason"])): ?>
+                                                    <hr>
+
+                                                    <strong>
+                                                        <?= e($tr["cancellation_reason"]) ?>:
+                                                    </strong>
+
+                                                    <?= e($sale["cancellation_reason"]) ?>
+                                                <?php endif; ?>
+
+                                                <?php if (!empty($sale["cancelled_at"])): ?>
+                                                    <hr>
+
+                                                    <?= e(utcToMorocco($sale["cancelled_at"])) ?>
+                                                <?php endif; ?>
+
+                                            </div>
 
                                         <?php endif; ?>
 
-                                    </td>
+                                        <?php $details = $saleDetails[$sale["id"]] ?? []; ?>
 
-                                    <td>
-                                        <?= number_format((float)$sale["total"], 2, ",", " ") ?> DH
-                                    </td>
+                                        <?php if (empty($details)): ?>
 
-                                    <td>
-                                        <?= number_format((float)$sale["returned_amount"], 2, ",", " ") ?> DH
-                                    </td>
+                                            <p class="text-muted small mt-2 mb-0">
+                                                <?= e($tr["no_details"]) ?>
+                                            </p>
 
-                                    <td>
-                                        <strong>
-                                            <?= number_format((float)$sale["retained_amount"], 2, ",", " ") ?> DH
-                                        </strong>
-                                    </td>
+                                        <?php else: ?>
 
-                                    <td>
+                                            <div class="table-responsive">
 
-                                        <details class="sale-details">
+                                                <table class="table table-bordered detail-table">
 
-                                            <summary><?= e($tr["details"]) ?></summary>
+                                                    <thead>
+                                                        <tr>
+                                                            <th><?= e($tr["product_image"]) ?></th>
+                                                            <th><?= e($tr["product"]) ?></th>
+                                                            <th><?= e($tr["brand"]) ?></th>
+                                                            <th><?= e($tr["variant"]) ?></th>
+                                                            <th><?= e($tr["quantity"]) ?></th>
+                                                            <th><?= e($tr["returned_quantity"]) ?></th>
+                                                            <th><?= e($tr["net_quantity"]) ?></th>
+                                                            <th><?= e($tr["purchase_price"]) ?></th>
+                                                            <th><?= e($tr["unit_price"]) ?></th>
+                                                            <th><?= e($tr["refund"]) ?></th>
+                                                            <th><?= e($tr["subtotal"]) ?></th>
+                                                        </tr>
+                                                    </thead>
 
-                                            <?php if ($isCancelled): ?>
+                                                    <tbody>
 
-                                                <div class="alert alert-danger mt-3 mb-2">
+                                                    <?php foreach ($details as $detail): ?>
 
-                                                    <?= e($tr["cancelled_notice"]) ?>
+                                                        <?php
 
-                                                    <?php if (!empty($sale["cancellation_reason"])): ?>
-                                                        <hr>
+                                                        $variantParts = [];
 
-                                                        <strong>
-                                                            <?= e($tr["cancellation_reason"]) ?>:
-                                                        </strong>
+                                                        if (!empty($detail["color"])) {
+                                                            $variantParts[] =
+                                                                $tr["color"] . ": " . $detail["color"];
+                                                        }
 
-                                                        <?= e($sale["cancellation_reason"]) ?>
-                                                    <?php endif; ?>
+                                                        if (!empty($detail["size"])) {
+                                                            $variantParts[] =
+                                                                $tr["size"] . ": " . $detail["size"];
+                                                        }
 
-                                                    <?php if (!empty($sale["cancelled_at"])): ?>
-                                                        <hr>
+                                                        if (!empty($detail["barcode"])) {
+                                                            $variantParts[] =
+                                                                $tr["barcode"] . ": " . $detail["barcode"];
+                                                        }
 
-                                                        <?= e(utcToMorocco($sale["cancelled_at"])) ?>
-                                                    <?php endif; ?>
+                                                        $hasReturns =
+                                                            (int)$detail["returned_quantity"] > 0;
 
-                                                </div>
+                                                        $netQuantity = $isCancelled
+                                                            ? 0
+                                                            : (int)$detail["net_quantity"];
 
-                                            <?php endif; ?>
+                                                        $retainedSubtotal = $isCancelled
+                                                            ? 0
+                                                            : (float)$detail["retained_subtotal"];
 
-                                            <?php $details = $saleDetails[$sale["id"]] ?? []; ?>
+                                                        ?>
 
-                                            <?php if (empty($details)): ?>
+                                                        <tr class="<?= $hasReturns ? "returned-row" : "" ?>">
 
-                                                <p class="text-muted small mt-2 mb-0">
-                                                    <?= e($tr["no_details"]) ?>
-                                                </p>
+                                                            <td>
 
-                                            <?php else: ?>
+                                                                <?php if (!empty($detail["product_image"])): ?>
 
-                                                <div class="table-responsive">
+                                                                    <?php
 
-                                                    <table class="table table-bordered detail-table">
+                                                                    $imagePath = trim(
+                                                                        (string)$detail["product_image"]
+                                                                    );
 
-                                                        <thead>
-                                                            <tr>
-                                                                <th><?= e($tr["product_image"]) ?></th>
-                                                                <th><?= e($tr["product"]) ?></th>
-                                                                <th><?= e($tr["brand"]) ?></th>
-                                                                <th><?= e($tr["variant"]) ?></th>
-                                                                <th><?= e($tr["quantity"]) ?></th>
-                                                                <th><?= e($tr["returned_quantity"]) ?></th>
-                                                                <th><?= e($tr["net_quantity"]) ?></th>
-                                                                <th><?= e($tr["purchase_price"]) ?></th>
-                                                                <th><?= e($tr["unit_price"]) ?></th>
-                                                                <th><?= e($tr["refund"]) ?></th>
-                                                                <th><?= e($tr["subtotal"]) ?></th>
-                                                            </tr>
-                                                        </thead>
+                                                                    $imageUrl = preg_match(
+                                                                        '/^(https?:)?\/\//i',
+                                                                        $imagePath
+                                                                    ) || str_starts_with($imagePath, '/')
+                                                                        ? $imagePath
+                                                                        : '../' . ltrim($imagePath, './');
 
-                                                        <tbody>
+                                                                    ?>
 
-                                                        <?php foreach ($details as $detail): ?>
+                                                                    <img
+                                                                        class="product-thumb"
+                                                                        src="<?= e($imageUrl) ?>"
+                                                                        alt="<?= e($detail["product_name"]) ?>"
+                                                                        loading="lazy"
+                                                                    >
 
-                                                            <?php
+                                                                <?php endif; ?>
 
-                                                            $variantParts = [];
+                                                            </td>
 
-                                                            if (!empty($detail["color"])) {
-                                                                $variantParts[] =
-                                                                    $tr["color"] . ": " . $detail["color"];
-                                                            }
+                                                            <td>
+                                                                <?= e(
+                                                                    $detail["product_name"]
+                                                                    ?: $tr["unknown_product"]
+                                                                ) ?>
+                                                            </td>
 
-                                                            if (!empty($detail["size"])) {
-                                                                $variantParts[] =
-                                                                    $tr["size"] . ": " . $detail["size"];
-                                                            }
+                                                            <td>
+                                                                <?= e($detail["product_brand"] ?: "-") ?>
+                                                            </td>
 
-                                                            if (!empty($detail["barcode"])) {
-                                                                $variantParts[] =
-                                                                    $tr["barcode"] . ": " . $detail["barcode"];
-                                                            }
+                                                            <td>
+                                                                <?= e(
+                                                                    implode(" | ", $variantParts) ?: "-"
+                                                                ) ?>
+                                                            </td>
 
-                                                            $hasReturns =
-                                                                (int)$detail["returned_quantity"] > 0;
+                                                            <td>
+                                                                <?= (int)$detail["quantity"] ?>
+                                                            </td>
 
-                                                            $netQuantity = $isCancelled
-                                                                ? 0
-                                                                : (int)$detail["net_quantity"];
+                                                            <td>
+                                                                <span class="<?= $hasReturns ? "text-danger fw-bold" : "" ?>">
+                                                                    <?= (int)$detail["returned_quantity"] ?>
+                                                                </span>
+                                                            </td>
 
-                                                            $retainedSubtotal = $isCancelled
-                                                                ? 0
-                                                                : (float)$detail["retained_subtotal"];
+                                                            <td>
+                                                                <strong><?= $netQuantity ?></strong>
+                                                            </td>
 
-                                                            ?>
+                                                            <td>
+                                                                <?= number_format(
+                                                                    (float)$detail["unit_cost"],
+                                                                    2,
+                                                                    ",",
+                                                                    " "
+                                                                ) ?> DH
+                                                            </td>
 
-                                                            <tr class="<?= $hasReturns ? "returned-row" : "" ?>">
+                                                            <td>
+                                                                <?= number_format(
+                                                                    (float)$detail["unit_price"],
+                                                                    2,
+                                                                    ",",
+                                                                    " "
+                                                                ) ?> DH
+                                                            </td>
 
-                                                                <td>
+                                                            <td>
+                                                                <?= number_format(
+                                                                    (float)$detail["returned_subtotal"],
+                                                                    2,
+                                                                    ",",
+                                                                    " "
+                                                                ) ?> DH
+                                                            </td>
 
-                                                                    <?php if (!empty($detail["product_image"])): ?>
-
-                                                                        <?php
-
-                                                                        $imagePath = trim(
-                                                                            (string)$detail["product_image"]
-                                                                        );
-
-                                                                        $imageUrl = preg_match(
-                                                                            '/^(https?:)?\/\//i',
-                                                                            $imagePath
-                                                                        ) || str_starts_with($imagePath, '/')
-                                                                            ? $imagePath
-                                                                            : '../' . ltrim($imagePath, './');
-
-                                                                        ?>
-
-                                                                        <img
-                                                                            class="product-thumb"
-                                                                            src="<?= e($imageUrl) ?>"
-                                                                            alt="<?= e($detail["product_name"]) ?>"
-                                                                            loading="lazy"
-                                                                        >
-
-                                                                    <?php endif; ?>
-
-                                                                </td>
-
-                                                                <td>
-                                                                    <?= e(
-                                                                        $detail["product_name"]
-                                                                        ?: $tr["unknown_product"]
-                                                                    ) ?>
-                                                                </td>
-
-                                                                <td>
-                                                                    <?= e($detail["product_brand"] ?: "-") ?>
-                                                                </td>
-
-                                                                <td>
-                                                                    <?= e(
-                                                                        implode(" | ", $variantParts) ?: "-"
-                                                                    ) ?>
-                                                                </td>
-
-                                                                <td>
-                                                                    <?= (int)$detail["quantity"] ?>
-                                                                </td>
-
-                                                                <td>
-                                                                    <span class="<?= $hasReturns ? "text-danger fw-bold" : "" ?>">
-                                                                        <?= (int)$detail["returned_quantity"] ?>
-                                                                    </span>
-                                                                </td>
-
-                                                                <td>
-                                                                    <strong><?= $netQuantity ?></strong>
-                                                                </td>
-
-                                                                <td>
+                                                            <td>
+                                                                <strong>
                                                                     <?= number_format(
-                                                                        (float)$detail["unit_cost"],
+                                                                        $retainedSubtotal,
                                                                         2,
                                                                         ",",
                                                                         " "
                                                                     ) ?> DH
-                                                                </td>
+                                                                </strong>
+                                                            </td>
 
-                                                                <td>
-                                                                    <?= number_format(
-                                                                        (float)$detail["unit_price"],
-                                                                        2,
-                                                                        ",",
-                                                                        " "
-                                                                    ) ?> DH
-                                                                </td>
+                                                        </tr>
 
-                                                                <td>
-                                                                    <?= number_format(
-                                                                        (float)$detail["returned_subtotal"],
-                                                                        2,
-                                                                        ",",
-                                                                        " "
-                                                                    ) ?> DH
-                                                                </td>
+                                                    <?php endforeach; ?>
 
-                                                                <td>
-                                                                    <strong>
-                                                                        <?= number_format(
-                                                                            $retainedSubtotal,
-                                                                            2,
-                                                                            ",",
-                                                                            " "
-                                                                        ) ?> DH
-                                                                    </strong>
-                                                                </td>
+                                                    </tbody>
 
-                                                            </tr>
+                                                </table>
 
-                                                        <?php endforeach; ?>
+                                            </div>
 
-                                                        </tbody>
+                                        <?php endif; ?>
 
-                                                    </table>
+                                    </details>
 
-                                                </div>
+                                </td>
 
-                                            <?php endif; ?>
+                            </tr>
 
-                                        </details>
+                        <?php endforeach; ?>
 
-                                    </td>
+                        </tbody>
 
-                                </tr>
+                    </table>
 
-                            <?php endforeach; ?>
+                </div>
 
-                            </tbody>
+                <!-- PAGINATION -->
 
-                        </table>
+                <?php if ($totalPages > 1): ?>
 
-                    </div>
+                    <nav class="mt-4">
 
-                    <!-- PAGINATION -->
+                        <ul class="pagination justify-content-center flex-wrap">
 
-                    <?php if ($totalPages > 1): ?>
+                            <?php if ($page > 1): ?>
 
-                        <nav class="mt-4">
-
-                            <ul class="pagination justify-content-center flex-wrap">
-
-                                <?php if ($page > 1): ?>
-
-                                    <li class="page-item">
-                                        <a
-                                            class="page-link"
-                                            href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page - 1]))) ?>"
-                                        >
-                                            <?= e($tr["previous"]) ?>
-                                        </a>
-                                    </li>
-
-                                <?php endif; ?>
-
-                                <li class="page-item active">
-                                    <span class="page-link">
-                                        <?= e($tr["page"]) ?>
-                                        <?= $page ?>
-                                        <?= e($tr["of"]) ?>
-                                        <?= $totalPages ?>
-                                    </span>
+                                <li class="page-item">
+                                    <a
+                                        class="page-link"
+                                        href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page - 1]))) ?>"
+                                    >
+                                        <?= e($tr["previous"]) ?>
+                                    </a>
                                 </li>
 
-                                <?php if ($page < $totalPages): ?>
+                            <?php endif; ?>
 
-                                    <li class="page-item">
-                                        <a
-                                            class="page-link"
-                                            href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page + 1]))) ?>"
-                                        >
-                                            <?= e($tr["next"]) ?>
-                                        </a>
-                                    </li>
+                            <li class="page-item active">
+                                <span class="page-link">
+                                    <?= e($tr["page"]) ?>
+                                    <?= $page ?>
+                                    <?= e($tr["of"]) ?>
+                                    <?= $totalPages ?>
+                                </span>
+                            </li>
 
-                                <?php endif; ?>
+                            <?php if ($page < $totalPages): ?>
 
-                            </ul>
+                                <li class="page-item">
+                                    <a
+                                        class="page-link"
+                                        href="?<?= e(http_build_query(array_merge($_GET, ["page" => $page + 1]))) ?>"
+                                    >
+                                        <?= e($tr["next"]) ?>
+                                    </a>
+                                </li>
 
-                        </nav>
+                            <?php endif; ?>
 
-                    <?php endif; ?>
+                        </ul>
+
+                    </nav>
 
                 <?php endif; ?>
 
-            </div>
+            <?php endif; ?>
 
         </div>
 
@@ -1701,71 +1611,73 @@ const isArabic = <?= $isArabic ? "true" : "false" ?>;
 
 const ctx = document.getElementById("salesChart");
 
-new Chart(ctx, {
-    type: "bar",
+if (ctx) {
+    new Chart(ctx, {
+        type: "bar",
 
-    data: {
-        labels: chartLabels,
+        data: {
+            labels: chartLabels,
 
-        datasets: [
-            {
-                label: <?= json_encode($tr["sales_chart"], JSON_UNESCAPED_UNICODE) ?>,
-                data: salesData,
-                backgroundColor: "rgba(108, 99, 255, 0.75)",
-                borderColor: "#6c63ff",
-                borderWidth: 1,
-                borderRadius: 6
-            },
-            {
-                label: <?= json_encode($tr["profit_chart"], JSON_UNESCAPED_UNICODE) ?>,
-                data: profitData,
-                backgroundColor: "rgba(40, 167, 69, 0.65)",
-                borderColor: "#28a745",
-                borderWidth: 1,
-                borderRadius: 6
-            }
-        ]
-    },
-
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-
-        plugins: {
-            legend: {
-                position: "top",
-                rtl: isArabic,
-                labels: {
-                    usePointStyle: true
+            datasets: [
+                {
+                    label: <?= json_encode($tr["sales_chart"], JSON_UNESCAPED_UNICODE) ?>,
+                    data: salesData,
+                    backgroundColor: "rgba(108, 99, 255, 0.75)",
+                    borderColor: "#6c63ff",
+                    borderWidth: 1,
+                    borderRadius: 6
+                },
+                {
+                    label: <?= json_encode($tr["profit_chart"], JSON_UNESCAPED_UNICODE) ?>,
+                    data: profitData,
+                    backgroundColor: "rgba(40, 167, 69, 0.65)",
+                    borderColor: "#28a745",
+                    borderWidth: 1,
+                    borderRadius: 6
                 }
-            },
-
-            tooltip: {
-                rtl: isArabic,
-
-                callbacks: {
-                    label: function(context) {
-                        return context.dataset.label + ": "
-                            + Number(context.raw).toLocaleString()
-                            + " DH";
-                    }
-                }
-            }
+            ]
         },
 
-        scales: {
-            y: {
-                beginAtZero: true,
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
 
-                ticks: {
-                    callback: function(value) {
-                        return Number(value).toLocaleString() + " DH";
+            plugins: {
+                legend: {
+                    position: "top",
+                    rtl: isArabic,
+                    labels: {
+                        usePointStyle: true
+                    }
+                },
+
+                tooltip: {
+                    rtl: isArabic,
+
+                    callbacks: {
+                        label: function(context) {
+                            return context.dataset.label + ": "
+                                + Number(context.raw).toLocaleString()
+                                + " DH";
+                        }
+                    }
+                }
+            },
+
+            scales: {
+                y: {
+                    beginAtZero: true,
+
+                    ticks: {
+                        callback: function(value) {
+                            return Number(value).toLocaleString() + " DH";
+                        }
                     }
                 }
             }
         }
-    }
-});
+    });
+}
 </script>
 
 </body>

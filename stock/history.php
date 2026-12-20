@@ -1,14 +1,274 @@
 <?php
-
 require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
 
 require_once __DIR__ . "/../includes/languages.php";
 
+$isArabic = ($lang === "ar");
+$dir = $isArabic ? "rtl" : "ltr";
+
+date_default_timezone_set("UTC");
+
+$moroccoTimezone = new DateTimeZone("Africa/Casablanca");
+$utcTimezone = new DateTimeZone("UTC");
+
+/* =========================================================
+   1. FONCTIONS
+========================================================= */
+
+function stockEscape($value): string
+{
+    return htmlspecialchars((string)($value ?? ""), ENT_QUOTES, "UTF-8");
+}
+
+function stockDateToUtc(string $date, bool $endOfDay = false): ?string
+{
+    if ($date === "") {
+        return null;
+    }
+
+    $dateObject = DateTimeImmutable::createFromFormat(
+        "!Y-m-d",
+        $date,
+        new DateTimeZone("Africa/Casablanca")
+    );
+
+    if (!$dateObject || $dateObject->format("Y-m-d") !== $date) {
+        return null;
+    }
+
+    if ($endOfDay) {
+        $dateObject = $dateObject->modify("+1 day");
+    }
+
+    return $dateObject
+        ->setTimezone(new DateTimeZone("UTC"))
+        ->format("Y-m-d H:i:s");
+}
+
+function stockFormatDate($date): string
+{
+    if (empty($date)) {
+        return "-";
+    }
+
+    try {
+        return (new DateTimeImmutable(
+            $date,
+            new DateTimeZone("UTC")
+        ))
+            ->setTimezone(new DateTimeZone("Africa/Casablanca"))
+            ->format("d/m/Y H:i");
+    } catch (Throwable $e) {
+        return "-";
+    }
+}
+
+/* =========================================================
+   2. TRADUCTIONS
+========================================================= */
+
+$text = [
+    "fr" => [
+        "title" => "Historique du stock",
+        "subtitle" => "Suivez toutes les entrées et sorties du stock.",
+        "search" => "Rechercher un produit",
+        "search_placeholder" => "Nom, marque, barcode ou SKU",
+        "type" => "Type de mouvement",
+        "all_types" => "Tous les mouvements",
+        "purchase" => "Achat / Entrée",
+        "sale" => "Vente / Sortie",
+        "adjustment" => "Ajustement",
+        "from" => "Date de début",
+        "to" => "Date de fin",
+        "filter" => "Filtrer",
+        "reset" => "Réinitialiser",
+        "results" => "Mouvements enregistrés",
+        "operation" => "opérations",
+        "id" => "#",
+        "product" => "Produit",
+        "variant" => "Variante",
+        "movement" => "Mouvement",
+        "quantity" => "Quantité",
+        "user" => "Utilisateur",
+        "note" => "Note",
+        "date" => "Date",
+        "no_results" => "Aucun mouvement trouvé",
+        "no_results_text" => "Aucune opération ne correspond à vos filtres.",
+        "unknown" => "Non renseigné",
+        "undefined" => "Non défini",
+        "previous" => "Précédent",
+        "next" => "Suivant",
+        "page" => "Page",
+        "of" => "sur",
+        "sales_history" => "Historique des ventes",
+        "dashboard" => "Tableau de bord",
+        "barcode" => "Barcode",
+        "sku" => "SKU",
+        "color" => "Couleur",
+        "size" => "Taille",
+        "invalid_dates" => "La date de début ne peut pas être après la date de fin."
+    ],
+
+    "ar" => [
+        "title" => "سجل المخزون",
+        "subtitle" => "تتبع جميع عمليات إدخال وإخراج المخزون.",
+        "search" => "البحث عن منتج",
+        "search_placeholder" => "الاسم، العلامة التجارية، الباركود أو SKU",
+        "type" => "نوع الحركة",
+        "all_types" => "جميع الحركات",
+        "purchase" => "شراء / إدخال",
+        "sale" => "بيع / إخراج",
+        "adjustment" => "تعديل",
+        "from" => "من تاريخ",
+        "to" => "إلى تاريخ",
+        "filter" => "تصفية",
+        "reset" => "إعادة ضبط",
+        "results" => "حركات المخزون المسجلة",
+        "operation" => "عملية",
+        "id" => "#",
+        "product" => "المنتج",
+        "variant" => "النوع / النسخة",
+        "movement" => "الحركة",
+        "quantity" => "الكمية",
+        "user" => "المستخدم",
+        "note" => "ملاحظة",
+        "date" => "التاريخ",
+        "no_results" => "لم يتم العثور على أي حركة",
+        "no_results_text" => "لا توجد أي عملية تطابق عوامل التصفية.",
+        "unknown" => "غير محدد",
+        "undefined" => "غير معروف",
+        "previous" => "السابق",
+        "next" => "التالي",
+        "page" => "الصفحة",
+        "of" => "من",
+        "sales_history" => "سجل المبيعات",
+        "dashboard" => "لوحة التحكم",
+        "barcode" => "الباركود",
+        "sku" => "SKU",
+        "color" => "اللون",
+        "size" => "المقاس",
+        "invalid_dates" => "تاريخ البداية لا يمكن أن يكون بعد تاريخ النهاية."
+    ]
+];
+
+$tr = $text[$isArabic ? "ar" : "fr"];
+
+/* =========================================================
+   3. FILTRES
+========================================================= */
+
 $type = trim($_GET["type"] ?? "");
 $q = trim($_GET["q"] ?? "");
 
 $allowedTypes = ["purchase", "sale", "adjustment"];
+
+if (!in_array($type, $allowedTypes, true)) {
+    $type = "";
+}
+
+$fromDate = trim($_GET["from"] ?? "");
+$toDate = trim($_GET["to"] ?? "");
+
+$fromUtc = stockDateToUtc($fromDate);
+$toUtc = stockDateToUtc($toDate, true);
+
+if ($fromDate !== "" && $fromUtc === null) {
+    $fromDate = "";
+}
+
+if ($toDate !== "" && $toUtc === null) {
+    $toDate = "";
+}
+
+/* Vérifier que la date de début ne dépasse pas la date de fin. */
+if (
+    $fromDate !== "" &&
+    $toDate !== "" &&
+    $fromDate > $toDate
+) {
+    $fromDate = "";
+    $toDate = "";
+    $fromUtc = null;
+    $toUtc = null;
+
+    $dateError = true;
+} else {
+    $dateError = false;
+}
+
+/* =========================================================
+   4. CONSTRUCTION DES CONDITIONS SQL
+========================================================= */
+
+$where = ["1=1"];
+$params = [];
+
+if ($type !== "") {
+    $where[] = "sm.movement_type = :type";
+    $params[":type"] = $type;
+}
+
+if ($q !== "") {
+    $where[] = "
+        (
+            p.name LIKE :search_name
+            OR p.brand LIKE :search_brand
+            OR pv.barcode LIKE :search_barcode
+            OR pv.sku LIKE :search_sku
+        )
+    ";
+
+    $like = "%" . $q . "%";
+
+    $params[":search_name"] = $like;
+    $params[":search_brand"] = $like;
+    $params[":search_barcode"] = $like;
+    $params[":search_sku"] = $like;
+}
+
+if ($fromUtc !== null) {
+    $where[] = "sm.created_at >= :from_date";
+    $params[":from_date"] = $fromUtc;
+}
+
+if ($toUtc !== null) {
+    $where[] = "sm.created_at < :to_date";
+    $params[":to_date"] = $toUtc;
+}
+
+$whereSql = implode(" AND ", $where);
+
+/* =========================================================
+   5. PAGINATION ET TOTAL
+========================================================= */
+
+$perPage = 30;
+
+$countSql = "
+    SELECT COUNT(*)
+    FROM stock_movements sm
+    INNER JOIN product_variants pv ON pv.id = sm.variant_id
+    INNER JOIN products p ON p.id = pv.product_id
+    LEFT JOIN users u ON u.id = sm.user_id
+    WHERE $whereSql
+";
+
+$countStmt = $pdo->prepare($countSql);
+$countStmt->execute($params);
+
+$totalMovements = (int)$countStmt->fetchColumn();
+
+$totalPages = max(1, (int)ceil($totalMovements / $perPage));
+
+$page = max(1, (int)($_GET["page"] ?? 1));
+$page = min($page, $totalPages);
+
+$offset = ($page - 1) * $perPage;
+
+/* =========================================================
+   6. RÉCUPÉRER LES MOUVEMENTS
+========================================================= */
 
 $sql = "
     SELECT
@@ -17,142 +277,321 @@ $sql = "
         sm.quantity_change,
         sm.note,
         sm.created_at,
+
         p.name AS product_name,
         p.brand,
+
         pv.color,
         pv.size,
         pv.barcode,
         pv.sku,
+
         u.full_name
+
     FROM stock_movements sm
-    INNER JOIN product_variants pv ON pv.id = sm.variant_id
-    INNER JOIN products p ON p.id = pv.product_id
-    LEFT JOIN users u ON u.id = sm.user_id
-    WHERE 1=1
+
+    INNER JOIN product_variants pv
+        ON pv.id = sm.variant_id
+
+    INNER JOIN products p
+        ON p.id = pv.product_id
+
+    LEFT JOIN users u
+        ON u.id = sm.user_id
+
+    WHERE $whereSql
+
+    ORDER BY sm.created_at DESC, sm.id DESC
+
+    LIMIT :limit OFFSET :offset
 ";
 
-$params = [];
-
-if (in_array($type, $allowedTypes, true)) {
-    $sql .= " AND sm.movement_type = :type";
-    $params[":type"] = $type;
-}
-
-if ($q !== "") {
-    $sql .= "
-        AND (
-            p.name LIKE :name
-            OR p.brand LIKE :brand
-            OR pv.barcode LIKE :barcode
-            OR pv.sku LIKE :sku
-        )
-    ";
-
-    $like = "%" . $q . "%";
-
-    $params[":name"] = $like;
-    $params[":brand"] = $like;
-    $params[":barcode"] = $like;
-    $params[":sku"] = $like;
-}
-
-$sql .= " ORDER BY sm.created_at DESC, sm.id DESC";
-
 $stmt = $pdo->prepare($sql);
-$stmt->execute($params);
+
+foreach ($params as $key => $value) {
+    $stmt->bindValue($key, $value);
+}
+
+$stmt->bindValue(":limit", $perPage, PDO::PARAM_INT);
+$stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
+
+$stmt->execute();
+
 $movements = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-$totalMovements = count($movements);
-
-$isArabic = $lang === "ar";
+/* =========================================================
+   7. LIBELLÉS DES MOUVEMENTS
+========================================================= */
 
 $movementLabels = [
-    "purchase" => $isArabic ? "شراء / إدخال" : "Achat / Entrée",
-    "sale" => $isArabic ? "بيع / إخراج" : "Vente / Sortie",
-    "adjustment" => $isArabic ? "تعديل" : "Ajustement"
+    "purchase" => $tr["purchase"],
+    "sale" => $tr["sale"],
+    "adjustment" => $tr["adjustment"]
 ];
 
 ?>
+
 <!DOCTYPE html>
-<html lang="<?= htmlspecialchars($lang) ?>" dir="<?= htmlspecialchars($direction) ?>">
+<html lang="<?= $isArabic ? "ar" : "fr" ?>" dir="<?= $dir ?>">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 
-    <title>
-        <?= $isArabic ? "سجل المخزون" : "Historique du stock" ?> - SmartStock
-    </title>
+    <title><?= stockEscape($tr["title"]) ?> - SmartStock</title>
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
+
+    <link
+        rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    >
 
     <style>
+        :root {
+            --primary: #6c63ff;
+            --primary-light: #f0efff;
+            --background: #f8f9fc;
+            --text: #292d32;
+        }
+
         body {
-            background: #f8f9fa;
+            background: var(--background);
+            color: var(--text);
             font-family: Arial, sans-serif;
-            direction: <?= $isArabic ? "rtl" : "ltr" ?>;
-            text-align: <?= $isArabic ? "right" : "left" ?>;
+            margin: 0;
+            direction: <?= $dir ?>;
         }
 
-        .container-main {
-            max-width: 1200px;
-            margin: 35px auto;
-            padding: 0 15px;
+        .stock-page {
+            width: 100%;
+            min-width: 0;
+            padding: 30px;
         }
 
-        .main-card {
-            background: white;
-            border-radius: 12px;
-            padding: 22px;
-            box-shadow: 0 2px 10px rgba(0,0,0,.05);
+        .stock-container {
+            max-width: 1500px;
+            margin: 0 auto;
         }
 
-        .purple {
-            color: #6c63ff;
+        .page-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-bottom: 25px;
         }
 
-        .btn-purple {
-            background: #6c63ff;
-            color: white;
+        .page-title {
+            font-size: 26px;
+            font-weight: 750;
+            margin-bottom: 7px;
         }
 
-        .btn-purple:hover {
-            background: #574fe0;
-            color: white;
+        .page-title i {
+            color: var(--primary);
         }
 
-        .quantity-positive {
-            color: #198754;
-            font-weight: bold;
-        }
-
-        .quantity-negative {
-            color: #dc3545;
-            font-weight: bold;
-        }
-
-        .table th {
-            background: #f1f0ff;
-            white-space: nowrap;
-        }
-
-        .table td {
-            vertical-align: middle;
+        .page-subtitle {
+            color: #85858f;
+            margin: 0;
+            font-size: 14px;
         }
 
         .header-actions {
             display: flex;
             flex-wrap: wrap;
-            gap: 8px;
+            gap: 9px;
         }
 
-        @media(max-width: 576px) {
-            .main-card {
-                padding: 14px;
+        .btn-purple {
+            background: var(--primary);
+            color: #fff;
+            border: 1px solid var(--primary);
+        }
+
+        .btn-purple:hover {
+            background: #574fe0;
+            border-color: #574fe0;
+            color: #fff;
+        }
+
+        .filter-card,
+        .history-card {
+            background: #fff;
+            border-radius: 15px;
+            padding: 23px;
+            box-shadow: 0 3px 15px rgba(0, 0, 0, .045);
+            margin-bottom: 22px;
+        }
+
+        .filter-title {
+            font-size: 17px;
+            font-weight: 700;
+            margin-bottom: 18px;
+        }
+
+        .form-label {
+            font-weight: 600;
+            font-size: 14px;
+            margin-bottom: 7px;
+        }
+
+        .form-control,
+        .form-select {
+            min-height: 43px;
+            border-radius: 9px;
+            border-color: #e3e3ec;
+        }
+
+        .form-control:focus,
+        .form-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 .2rem rgba(108, 99, 255, .13);
+        }
+
+        .history-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .history-heading h5 {
+            font-size: 18px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .total-badge {
+            background: var(--primary-light);
+            color: var(--primary);
+            padding: 8px 13px;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .table-responsive {
+            border-radius: 10px;
+        }
+
+        .table {
+            vertical-align: middle;
+            margin-bottom: 0;
+        }
+
+        .table thead th {
+            background: var(--primary-light);
+            color: #555;
+            font-size: 13px;
+            white-space: nowrap;
+            padding: 14px;
+            border-bottom: 0;
+        }
+
+        .table tbody td {
+            padding: 13px;
+            font-size: 14px;
+        }
+
+        .quantity-positive {
+            color: #198754;
+            font-weight: 800;
+        }
+
+        .quantity-negative {
+            color: #dc3545;
+            font-weight: 800;
+        }
+
+        .movement-badge {
+            display: inline-block;
+            padding: 7px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .badge-purchase {
+            background: #d1e7dd;
+            color: #0f5132;
+        }
+
+        .badge-sale {
+            background: #f8d7da;
+            color: #842029;
+        }
+
+        .badge-adjustment {
+            background: #fff3cd;
+            color: #664d03;
+        }
+
+        .product-name {
+            font-weight: 700;
+        }
+
+        .product-meta {
+            color: #888;
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 55px 20px;
+            color: #777;
+        }
+
+        .empty-state i {
+            font-size: 43px;
+            color: #c5c1ff;
+            margin-bottom: 15px;
+        }
+
+        .empty-state h5 {
+            font-weight: 700;
+            color: #555;
+        }
+
+        .pagination .page-link {
+            color: var(--primary);
+        }
+
+        .pagination .active .page-link {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: white;
+        }
+
+        .pagination {
+            margin-bottom: 0;
+        }
+
+        .date-cell {
+            white-space: nowrap;
+        }
+
+        @media (max-width: 768px) {
+            .stock-page {
+                padding: 20px 13px;
             }
 
-            .container-main {
-                margin: 20px auto;
+            .filter-card,
+            .history-card {
+                padding: 16px;
+            }
+
+            .page-title {
+                font-size: 22px;
             }
         }
     </style>
@@ -160,267 +599,397 @@ $movementLabels = [
 
 <body>
 
-<div class="container-main">
+<?php
+/*
+ * Sidebar commune SmartStock.
+ * Elle remplace complètement l'ancien menu de cette page.
+ */
+require_once __DIR__ . "/../includes/sidebar.php";
+?>
 
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<div class="ss-with-sidebar">
 
-        <div>
-            <h2 class="fw-bold">
-                <?= $isArabic ? "سجل المخزون" : "Historique du stock" ?>
-            </h2>
+    <main class="stock-page">
 
-            <p class="text-muted mb-0">
-                <?= $isArabic
-                    ? "تتبع جميع عمليات إدخال وإخراج المخزون."
-                    : "Suivez toutes les entrées et sorties du stock." ?>
-            </p>
-        </div>
+        <div class="stock-container">
 
-        <div class="header-actions">
+            <!-- EN-TÊTE -->
 
-            <a href="../vendeur/history.php" class="btn btn-outline-primary">
-                <?= $isArabic ? "سجل المبيعات" : "Historique des ventes" ?>
-            </a>
+            <div class="page-header">
 
-            <a href="../admin/index.php" class="btn btn-purple">
-                <?= $isArabic ? "لوحة التحكم" : "Dashboard" ?>
-            </a>
+                <div>
+                    <h1 class="page-title">
+                        <i class="fa-solid fa-warehouse"></i>
+                        <?= stockEscape($tr["title"]) ?>
+                    </h1>
 
-        </div>
+                    <p class="page-subtitle">
+                        <?= stockEscape($tr["subtitle"]) ?>
+                    </p>
+                </div>
 
-    </div>
+                <div class="header-actions">
 
-    <div class="main-card mb-4">
+                    <a href="../vendeur/history.php" class="btn btn-outline-primary">
+                        <i class="fa-solid fa-clock-rotate-left"></i>
+                        <?= stockEscape($tr["sales_history"]) ?>
+                    </a>
 
-        <form method="GET" class="row g-3">
+                    <a href="../admin/index.php" class="btn btn-purple">
+                        <i class="fa-solid fa-gauge-high"></i>
+                        <?= stockEscape($tr["dashboard"]) ?>
+                    </a>
 
-            <div class="col-md-5">
-
-                <label class="form-label">
-                    <?= $isArabic ? "البحث عن منتج" : "Rechercher un produit" ?>
-                </label>
-
-                <input
-                    type="text"
-                    name="q"
-                    class="form-control"
-                    placeholder="<?= $isArabic
-                        ? "الاسم، العلامة التجارية، الباركود أو SKU"
-                        : "Nom, marque, barcode ou SKU" ?>"
-                    value="<?= htmlspecialchars($q) ?>"
-                >
+                </div>
 
             </div>
 
-            <div class="col-md-4">
+            <!-- FILTRES -->
 
-                <label class="form-label">
-                    <?= $isArabic ? "نوع الحركة" : "Type de mouvement" ?>
-                </label>
+            <section class="filter-card">
 
-                <select name="type" class="form-select">
+                <h2 class="filter-title">
+                    <i class="fa-solid fa-filter" style="color:#6c63ff;"></i>
+                    <?= stockEscape($tr["filter"]) ?>
+                </h2>
 
-                    <option value="">
-                        <?= $isArabic ? "جميع الحركات" : "Tous les mouvements" ?>
-                    </option>
+                <?php if ($dateError): ?>
+                    <div class="alert alert-warning">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <?= stockEscape($tr["invalid_dates"]) ?>
+                    </div>
+                <?php endif; ?>
 
-                    <option value="purchase" <?= $type === "purchase" ? "selected" : "" ?>>
-                        <?= $isArabic ? "شراء / إدخال" : "Achat / Entrée" ?>
-                    </option>
+                <form method="GET" action="history.php">
 
-                    <option value="sale" <?= $type === "sale" ? "selected" : "" ?>>
-                        <?= $isArabic ? "بيع / إخراج" : "Vente / Sortie" ?>
-                    </option>
+                    <div class="row g-3">
 
-                    <option value="adjustment" <?= $type === "adjustment" ? "selected" : "" ?>>
-                        <?= $isArabic ? "تعديل" : "Ajustement" ?>
-                    </option>
+                        <div class="col-lg-4 col-md-6">
 
-                </select>
+                            <label for="q" class="form-label">
+                                <?= stockEscape($tr["search"]) ?>
+                            </label>
 
-            </div>
+                            <input
+                                type="search"
+                                name="q"
+                                id="q"
+                                class="form-control"
+                                placeholder="<?= stockEscape($tr["search_placeholder"]) ?>"
+                                value="<?= stockEscape($q) ?>"
+                            >
 
-            <div class="col-md-3 d-flex align-items-end gap-2">
+                        </div>
 
-                <button type="submit" class="btn btn-purple flex-grow-1">
-                    <?= $isArabic ? "بحث" : "Rechercher" ?>
-                </button>
+                        <div class="col-lg-2 col-md-6">
 
-                <a href="history.php" class="btn btn-outline-secondary">
-                    <?= $isArabic ? "إعادة" : "Reset" ?>
-                </a>
+                            <label for="type" class="form-label">
+                                <?= stockEscape($tr["type"]) ?>
+                            </label>
 
-            </div>
+                            <select name="type" id="type" class="form-select">
 
-        </form>
+                                <option value="">
+                                    <?= stockEscape($tr["all_types"]) ?>
+                                </option>
 
-    </div>
+                                <option value="purchase" <?= $type === "purchase" ? "selected" : "" ?>>
+                                    <?= stockEscape($tr["purchase"]) ?>
+                                </option>
 
-    <div class="main-card">
+                                <option value="sale" <?= $type === "sale" ? "selected" : "" ?>>
+                                    <?= stockEscape($tr["sale"]) ?>
+                                </option>
 
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <option value="adjustment" <?= $type === "adjustment" ? "selected" : "" ?>>
+                                    <?= stockEscape($tr["adjustment"]) ?>
+                                </option>
 
-            <h5 class="fw-bold mb-0">
-                <?= $isArabic ? "حركات المخزون المسجلة" : "Mouvements enregistrés" ?>
-            </h5>
+                            </select>
 
-            <span class="badge text-bg-primary">
-                <?= $totalMovements ?>
-                <?= $isArabic ? "عملية" : "opérations" ?>
-            </span>
+                        </div>
 
-        </div>
+                        <div class="col-lg-2 col-md-6">
 
-        <?php if (empty($movements)): ?>
+                            <label for="from" class="form-label">
+                                <?= stockEscape($tr["from"]) ?>
+                            </label>
 
-            <div class="text-center py-5">
+                            <input
+                                type="date"
+                                name="from"
+                                id="from"
+                                class="form-control"
+                                value="<?= stockEscape($fromDate) ?>"
+                            >
 
-                <h5>
-                    <?= $isArabic ? "لم يتم العثور على أي حركة" : "Aucun mouvement trouvé" ?>
-                </h5>
+                        </div>
 
-                <p class="text-muted">
-                    <?= $isArabic
-                        ? "لا توجد أي عملية تطابق عملية البحث."
-                        : "Aucune opération ne correspond à votre recherche." ?>
-                </p>
+                        <div class="col-lg-2 col-md-6">
 
-            </div>
+                            <label for="to" class="form-label">
+                                <?= stockEscape($tr["to"]) ?>
+                            </label>
 
-        <?php else: ?>
+                            <input
+                                type="date"
+                                name="to"
+                                id="to"
+                                class="form-control"
+                                value="<?= stockEscape($toDate) ?>"
+                            >
 
-            <div class="table-responsive">
+                        </div>
 
-                <table class="table table-bordered table-hover align-middle">
+                        <div class="col-lg-2 col-md-12 d-flex align-items-end gap-2">
 
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th><?= $isArabic ? "المنتج" : "Produit" ?></th>
-                            <th><?= $isArabic ? "النوع / النسخة" : "Variante" ?></th>
-                            <th><?= $isArabic ? "الحركة" : "Type" ?></th>
-                            <th><?= $isArabic ? "الكمية" : "Quantité" ?></th>
-                            <th><?= $isArabic ? "المستخدم" : "Utilisateur" ?></th>
-                            <th><?= $isArabic ? "ملاحظة" : "Note" ?></th>
-                            <th><?= $isArabic ? "التاريخ" : "Date" ?></th>
-                        </tr>
-                    </thead>
+                            <button type="submit" class="btn btn-purple flex-grow-1">
+                                <i class="fa-solid fa-magnifying-glass"></i>
+                                <?= stockEscape($tr["filter"]) ?>
+                            </button>
 
-                    <tbody>
+                            <a
+                                href="history.php"
+                                class="btn btn-outline-secondary"
+                                title="<?= stockEscape($tr["reset"]) ?>"
+                            >
+                                <i class="fa-solid fa-rotate-left"></i>
+                            </a>
 
-                    <?php foreach ($movements as $movement): ?>
+                        </div>
 
-                        <tr>
+                    </div>
 
-                            <td>
-                                <?= (int) $movement["id"] ?>
-                            </td>
+                </form>
 
-                            <td>
+            </section>
 
-                                <strong>
-                                    <?= htmlspecialchars($movement["product_name"]) ?>
-                                </strong>
+            <!-- RÉSULTATS -->
 
-                                <?php if (!empty($movement["brand"])): ?>
-                                    <div class="small text-muted">
-                                        <?= htmlspecialchars($movement["brand"]) ?>
-                                    </div>
-                                <?php endif; ?>
+            <section class="history-card">
 
-                            </td>
+                <div class="history-heading">
 
-                            <td>
+                    <h5>
+                        <i class="fa-solid fa-list" style="color:#6c63ff;"></i>
+                        <?= stockEscape($tr["results"]) ?>
+                    </h5>
 
-                                <?= htmlspecialchars(trim(
-                                    ($movement["color"] ?? "") . " " .
-                                    ($movement["size"] ?? "")
-                                )) ?: "-" ?>
+                    <span class="total-badge">
+                        <?= number_format($totalMovements, 0, ",", " ") ?>
+                        <?= stockEscape($tr["operation"]) ?>
+                    </span>
 
-                                <?php if (!empty($movement["barcode"])): ?>
-                                    <div class="small text-muted">
-                                        <?= htmlspecialchars($movement["barcode"]) ?>
-                                    </div>
-                                <?php endif; ?>
+                </div>
 
-                            </td>
+                <?php if (empty($movements)): ?>
 
-                            <td>
+                    <div class="empty-state">
+
+                        <i class="fa-solid fa-box-open"></i>
+
+                        <h5>
+                            <?= stockEscape($tr["no_results"]) ?>
+                        </h5>
+
+                        <p class="mb-0">
+                            <?= stockEscape($tr["no_results_text"]) ?>
+                        </p>
+
+                    </div>
+
+                <?php else: ?>
+
+                    <div class="table-responsive">
+
+                        <table class="table table-bordered table-hover">
+
+                            <thead>
+                                <tr>
+                                    <th><?= stockEscape($tr["id"]) ?></th>
+                                    <th><?= stockEscape($tr["product"]) ?></th>
+                                    <th><?= stockEscape($tr["variant"]) ?></th>
+                                    <th><?= stockEscape($tr["movement"]) ?></th>
+                                    <th><?= stockEscape($tr["quantity"]) ?></th>
+                                    <th><?= stockEscape($tr["user"]) ?></th>
+                                    <th><?= stockEscape($tr["note"]) ?></th>
+                                    <th><?= stockEscape($tr["date"]) ?></th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <?php foreach ($movements as $movement): ?>
 
                                 <?php
                                 $movementType = $movement["movement_type"];
+
                                 $label = $movementLabels[$movementType]
-                                    ?? ($isArabic ? "غير محدد" : "Non défini");
-                                ?>
+                                    ?? $tr["undefined"];
 
-                                <?php if ($movementType === "purchase"): ?>
+                                $badgeClass = match ($movementType) {
+                                    "purchase" => "badge-purchase",
+                                    "sale" => "badge-sale",
+                                    default => "badge-adjustment"
+                                };
 
-                                    <span class="badge text-bg-success">
-                                        <?= htmlspecialchars($label) ?>
-                                    </span>
-
-                                <?php elseif ($movementType === "sale"): ?>
-
-                                    <span class="badge text-bg-danger">
-                                        <?= htmlspecialchars($label) ?>
-                                    </span>
-
-                                <?php else: ?>
-
-                                    <span class="badge text-bg-warning">
-                                        <?= htmlspecialchars($label) ?>
-                                    </span>
-
-                                <?php endif; ?>
-
-                            </td>
-
-                            <td>
-
-                                <?php
-                                $quantity = (int) $movement["quantity_change"];
+                                $quantity = (int)$movement["quantity_change"];
 
                                 $quantityClass = $quantity >= 0
                                     ? "quantity-positive"
                                     : "quantity-negative";
+
+                                $variantParts = [];
+
+                                if (!empty($movement["color"])) {
+                                    $variantParts[] = $tr["color"] . ": " . $movement["color"];
+                                }
+
+                                if (!empty($movement["size"])) {
+                                    $variantParts[] = $tr["size"] . ": " . $movement["size"];
+                                }
                                 ?>
 
-                                <span class="<?= $quantityClass ?>">
-                                    <?= $quantity > 0 ? "+" : "" ?><?= $quantity ?>
-                                </span>
+                                <tr>
 
-                            </td>
+                                    <td>
+                                        <?= (int)$movement["id"] ?>
+                                    </td>
 
-                            <td>
-                                <?= htmlspecialchars(
-                                    $movement["full_name"]
-                                    ?? ($isArabic ? "غير محدد" : "Non renseigné")
-                                ) ?>
-                            </td>
+                                    <td>
 
-                            <td>
-                                <?= htmlspecialchars($movement["note"] ?? "-") ?>
-                            </td>
+                                        <div class="product-name">
+                                            <?= stockEscape($movement["product_name"]) ?>
+                                        </div>
 
-                            <td>
-                                <?= htmlspecialchars($movement["created_at"] ?? "") ?>
-                            </td>
+                                        <?php if (!empty($movement["brand"])): ?>
+                                            <div class="product-meta">
+                                                <?= stockEscape($movement["brand"]) ?>
+                                            </div>
+                                        <?php endif; ?>
 
-                        </tr>
+                                    </td>
 
-                    <?php endforeach; ?>
+                                    <td>
 
-                    </tbody>
+                                        <?= stockEscape(
+                                            implode(" | ", $variantParts) ?: "-"
+                                        ) ?>
 
-                </table>
+                                        <?php if (!empty($movement["barcode"])): ?>
+                                            <div class="product-meta">
+                                                <?= stockEscape($tr["barcode"]) ?>:
+                                                <?= stockEscape($movement["barcode"]) ?>
+                                            </div>
+                                        <?php endif; ?>
 
-            </div>
+                                        <?php if (!empty($movement["sku"])): ?>
+                                            <div class="product-meta">
+                                                <?= stockEscape($tr["sku"]) ?>:
+                                                <?= stockEscape($movement["sku"]) ?>
+                                            </div>
+                                        <?php endif; ?>
 
-        <?php endif; ?>
+                                    </td>
 
-    </div>
+                                    <td>
+                                        <span class="movement-badge <?= $badgeClass ?>">
+                                            <?= stockEscape($label) ?>
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <span class="<?= $quantityClass ?>">
+                                            <?= $quantity > 0 ? "+" : "" ?><?= $quantity ?>
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <?= stockEscape(
+                                            $movement["full_name"] ?: $tr["unknown"]
+                                        ) ?>
+                                    </td>
+
+                                    <td>
+                                        <?= stockEscape($movement["note"] ?: "-") ?>
+                                    </td>
+
+                                    <td class="date-cell">
+                                        <?= stockEscape(stockFormatDate($movement["created_at"])) ?>
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                    <!-- PAGINATION -->
+
+                    <?php if ($totalPages > 1): ?>
+
+                        <nav class="mt-4" aria-label="Pagination">
+
+                            <ul class="pagination justify-content-center flex-wrap">
+
+                                <?php if ($page > 1): ?>
+
+                                    <li class="page-item">
+                                        <a
+                                            class="page-link"
+                                            href="?<?= stockEscape(http_build_query(array_merge($_GET, ["page" => $page - 1]))) ?>"
+                                        >
+                                            <i class="fa-solid fa-chevron-<?= $isArabic ? "right" : "left" ?>"></i>
+                                            <?= stockEscape($tr["previous"]) ?>
+                                        </a>
+                                    </li>
+
+                                <?php endif; ?>
+
+                                <li class="page-item active">
+                                    <span class="page-link">
+                                        <?= stockEscape($tr["page"]) ?>
+                                        <?= $page ?>
+                                        <?= stockEscape($tr["of"]) ?>
+                                        <?= $totalPages ?>
+                                    </span>
+                                </li>
+
+                                <?php if ($page < $totalPages): ?>
+
+                                    <li class="page-item">
+                                        <a
+                                            class="page-link"
+                                            href="?<?= stockEscape(http_build_query(array_merge($_GET, ["page" => $page + 1]))) ?>"
+                                        >
+                                            <?= stockEscape($tr["next"]) ?>
+                                            <i class="fa-solid fa-chevron-<?= $isArabic ? "left" : "right" ?>"></i>
+                                        </a>
+                                    </li>
+
+                                <?php endif; ?>
+
+                            </ul>
+
+                        </nav>
+
+                    <?php endif; ?>
+
+                <?php endif; ?>
+
+            </section>
+
+        </div>
+
+    </main>
 
 </div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 </body>
 </html>
