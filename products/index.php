@@ -3,7 +3,6 @@ require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
 
 require_once __DIR__ . "/../includes/languages.php";
-
 require_once __DIR__ . "/../includes/sidebar.php";
 
 $isArabic = ($lang === "ar");
@@ -101,12 +100,14 @@ if ($categoryId > 0) {
     $params[] = $categoryId;
 }
 
+// Récupérer les produits avec leurs images
 $sql = "
     SELECT
         p.id,
         p.name,
         p.brand,
         p.description,
+        p.image_url,
         c.name AS category_name,
         COUNT(v.id) AS variants_count,
         COALESCE(SUM(v.quantity), 0) AS total_quantity,
@@ -130,6 +131,7 @@ $sql = "
         p.name,
         p.brand,
         p.description,
+        p.image_url,
         c.name
     ORDER BY p.created_at DESC
 ";
@@ -167,7 +169,6 @@ function e($value) {
             text-align: <?= $isArabic ? "right" : "left" ?>;
         }
 
-        /* Espace réservé au sidebar */
         .ss-with-sidebar {
             margin-inline-start: 258px;
             min-height: 100vh;
@@ -288,6 +289,33 @@ function e($value) {
 
         tr:hover td {
             background: #fcfcff;
+        }
+
+        /* Image et nom du produit */
+        .product-cell {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 180px;
+        }
+
+        .product-thumbnail {
+            width: 55px;
+            height: 55px;
+            object-fit: cover;
+            border-radius: 8px;
+            border: 1px solid #eee;
+            flex-shrink: 0;
+        }
+
+        .product-name {
+            color: #6c63ff;
+            text-decoration: none;
+            font-weight: bold;
+        }
+
+        .product-name:hover {
+            text-decoration: underline;
         }
 
         .badge {
@@ -451,12 +479,30 @@ function e($value) {
                             <tr>
 
                                 <td>
-                                    <a
-                                        href="show.php?id=<?= (int)$product["id"] ?>"
-                                        style="color:#6c63ff;text-decoration:none;font-weight:bold;"
-                                    >
-                                        <?= e($product["name"]) ?>
-                                    </a>
+                                    <div class="product-cell">
+
+                                        <?php
+                                        $imageUrl = trim((string)($product["image_url"] ?? ""));
+                                        ?>
+
+                                        <?php if ($imageUrl !== ""): ?>
+                                            <img
+                                                src="<?= e($imageUrl) ?>"
+                                                alt="<?= e($product["name"]) ?>"
+                                                class="product-thumbnail"
+                                                loading="lazy"
+                                                onerror="this.remove();"
+                                            >
+                                        <?php endif; ?>
+
+                                        <a
+                                            href="show.php?id=<?= (int)$product["id"] ?>"
+                                            class="product-name"
+                                        >
+                                            <?= e($product["name"]) ?>
+                                        </a>
+
+                                    </div>
                                 </td>
 
                                 <td>

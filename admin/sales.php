@@ -334,21 +334,13 @@ if (!empty($sales)) {
     $saleIds = array_column($sales, "id");
     $placeholders = implode(",", array_fill(0, count($saleIds), "?"));
 
+    // Récupération de la colonne brand si elle existe.
     $productColumns = $pdo->query("
         SELECT COLUMN_NAME
         FROM INFORMATION_SCHEMA.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE()
           AND TABLE_NAME = 'products'
     ")->fetchAll(PDO::FETCH_COLUMN);
-
-    $productImageColumn = null;
-
-    foreach (["image", "image_path", "image_url", "photo", "picture"] as $candidate) {
-        if (in_array($candidate, $productColumns, true)) {
-            $productImageColumn = $candidate;
-            break;
-        }
-    }
 
     $productBrandColumn = null;
 
@@ -358,10 +350,6 @@ if (!empty($sales)) {
             break;
         }
     }
-
-    $imageSelect = $productImageColumn
-        ? "p.`" . $productImageColumn . "` AS product_image,"
-        : "NULL AS product_image,";
 
     $brandSelect = $productBrandColumn
         ? "p.`" . $productBrandColumn . "` AS product_brand,"
@@ -377,7 +365,7 @@ if (!empty($sales)) {
             sd.subtotal,
 
             p.name AS product_name,
-            $imageSelect
+            p.image_url AS product_image,
             $brandSelect
 
             pv.color,
@@ -908,6 +896,7 @@ $tr = $text[$isArabic ? "ar" : "fr"];
             border-radius: 8px;
             border: 1px solid #e7e7ef;
             background: #fff;
+            display: block;
         }
 
         .empty-state {
@@ -1023,7 +1012,6 @@ $tr = $text[$isArabic ? "ar" : "fr"];
 <body>
 
 <?php
-// Sidebar partagée : même menu et même design que les autres pages.
 require_once __DIR__ . "/../includes/sidebar.php";
 ?>
 
@@ -1417,38 +1405,24 @@ require_once __DIR__ . "/../includes/sidebar.php";
                                                             ? 0
                                                             : (float)$detail["retained_subtotal"];
 
+                                                        $imageUrl = trim(
+                                                            (string)($detail["product_image"] ?? "")
+                                                        );
+
                                                         ?>
 
                                                         <tr class="<?= $hasReturns ? "returned-row" : "" ?>">
 
                                                             <td>
-
-                                                                <?php if (!empty($detail["product_image"])): ?>
-
-                                                                    <?php
-
-                                                                    $imagePath = trim(
-                                                                        (string)$detail["product_image"]
-                                                                    );
-
-                                                                    $imageUrl = preg_match(
-                                                                        '/^(https?:)?\/\//i',
-                                                                        $imagePath
-                                                                    ) || str_starts_with($imagePath, '/')
-                                                                        ? $imagePath
-                                                                        : '../' . ltrim($imagePath, './');
-
-                                                                    ?>
-
+                                                                <?php if ($imageUrl !== ""): ?>
                                                                     <img
                                                                         class="product-thumb"
                                                                         src="<?= e($imageUrl) ?>"
-                                                                        alt="<?= e($detail["product_name"]) ?>"
+                                                                        alt="<?= e($detail["product_name"] ?? "") ?>"
                                                                         loading="lazy"
+                                                                        onerror="this.remove();"
                                                                     >
-
                                                                 <?php endif; ?>
-
                                                             </td>
 
                                                             <td>

@@ -39,17 +39,14 @@ if (mb_strlen($q) > 150) {
 
 try {
 
-    /*
-    ==========================================
-    1. RECHERCHE EXACTE PAR CODE-BARRES OU SKU
-    ==========================================
-    */
+    // 1. Recherche exacte par code-barres ou SKU
 
     $stmt = $pdo->prepare("
         SELECT
             pv.id AS variant_id,
             p.name AS product_name,
             p.brand,
+            p.image_url,
             pv.barcode,
             pv.sku,
             pv.color,
@@ -83,12 +80,7 @@ try {
     $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 
-    /*
-    ==========================================
-    2. SI AUCUN CODE EXACT :
-       RECHERCHE PAR NOM OU MARQUE
-    ==========================================
-    */
+    // 2. Recherche par nom ou marque si aucun code exact
 
     if (empty($products)) {
 
@@ -99,6 +91,7 @@ try {
                 pv.id AS variant_id,
                 p.name AS product_name,
                 p.brand,
+                p.image_url,
                 pv.barcode,
                 pv.sku,
                 pv.color,

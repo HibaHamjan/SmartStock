@@ -280,6 +280,7 @@ $sql = "
 
         p.name AS product_name,
         p.brand,
+        p.image_url AS product_image,
 
         pv.color,
         pv.size,
@@ -543,6 +544,17 @@ $movementLabels = [
             color: #888;
             font-size: 12px;
             margin-top: 4px;
+        }
+
+        /* Image du produit */
+        .stock-product-image {
+            width: 55px;
+            height: 55px;
+            object-fit: cover;
+            border-radius: 9px;
+            border: 1px solid #eee;
+            display: block;
+            margin-bottom: 7px;
         }
 
         .empty-state {
@@ -848,6 +860,8 @@ require_once __DIR__ . "/../includes/sidebar.php";
                                 if (!empty($movement["size"])) {
                                     $variantParts[] = $tr["size"] . ": " . $movement["size"];
                                 }
+
+                                $productImage = trim((string)($movement["product_image"] ?? ""));
                                 ?>
 
                                 <tr>
@@ -857,6 +871,16 @@ require_once __DIR__ . "/../includes/sidebar.php";
                                     </td>
 
                                     <td>
+
+                                        <?php if ($productImage !== ""): ?>
+                                            <img
+                                                src="<?= stockEscape($productImage) ?>"
+                                                alt="<?= stockEscape($movement["product_name"]) ?>"
+                                                class="stock-product-image"
+                                                loading="lazy"
+                                                onerror="this.remove();"
+                                            >
+                                        <?php endif; ?>
 
                                         <div class="product-name">
                                             <?= stockEscape($movement["product_name"]) ?>

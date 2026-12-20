@@ -230,6 +230,30 @@ body {
     border-color: var(--primary);
 }
 
+/* PRODUCT IMAGES */
+
+.product-image-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    min-width: 0;
+}
+
+.product-image-row > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.sale-product-image {
+    width: 65px;
+    height: 65px;
+    object-fit: cover;
+    border-radius: 9px;
+    border: 1px solid #eee;
+    flex-shrink: 0;
+}
+
 .total-box {
     background: #f1f0ff;
     border-radius: 12px;
@@ -299,6 +323,11 @@ body {
 @media(max-width:768px) {
     .main-card {
         padding: 15px;
+    }
+
+    .sale-product-image {
+        width: 58px;
+        height: 58px;
     }
 }
 
@@ -598,13 +627,6 @@ function getSupportedBarcodeFormats() {
 
 const barcodeFormats = getSupportedBarcodeFormats();
 
-const dataMatrixSupported =
-    typeof Html5QrcodeSupportedFormats !== "undefined" &&
-    Object.prototype.hasOwnProperty.call(
-        Html5QrcodeSupportedFormats,
-        "DATA_MATRIX"
-    );
-
 
 /*
 |--------------------------------------------------------------------------
@@ -642,6 +664,36 @@ function showMessage(message, type = "danger") {
     alertBox.textContent = message;
 
     saleMessage.appendChild(alertBox);
+
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| CREATE PRODUCT IMAGE
+|--------------------------------------------------------------------------
+*/
+
+function createProductImage(imageUrl, productName) {
+
+    const url = String(imageUrl || "").trim();
+
+    if (!url) {
+        return null;
+    }
+
+    const image = document.createElement("img");
+
+    image.src = url;
+    image.alt = productName || T.no_name;
+    image.className = "sale-product-image";
+    image.loading = "lazy";
+
+    image.addEventListener("error", () => {
+        image.remove();
+    });
+
+    return image;
 
 }
 
@@ -744,9 +796,23 @@ function displayProducts(products) {
         const card = document.createElement("div");
         card.className = "product-result";
 
+        const productHeader = document.createElement("div");
+        productHeader.className = "product-image-row";
+
+        const image = createProductImage(
+            product.image_url,
+            product.product_name
+        );
+
+        if (image) {
+            productHeader.appendChild(image);
+        }
+
         const title = document.createElement("div");
         title.className = "fw-bold";
         title.textContent = product.product_name || T.no_name;
+
+        productHeader.appendChild(title);
 
         const details = document.createElement("div");
         details.className = "text-muted small mt-1";
@@ -794,7 +860,7 @@ function displayProducts(products) {
         bottom.append(stockStatus, button);
 
         card.append(
-            title,
+            productHeader,
             details,
             barcode,
             suggestedPrice,
@@ -851,6 +917,8 @@ function addToCart(product) {
             variant_id: id,
 
             product_name: product.product_name || "",
+
+            image_url: product.image_url || "",
 
             brand: product.brand || "",
 
@@ -1021,9 +1089,23 @@ function renderCart() {
         const card = document.createElement("div");
         card.className = "cart-item";
 
+        const productHeader = document.createElement("div");
+        productHeader.className = "product-image-row";
+
+        const image = createProductImage(
+            item.image_url,
+            item.product_name
+        );
+
+        if (image) {
+            productHeader.appendChild(image);
+        }
+
         const title = document.createElement("div");
         title.className = "fw-bold";
-        title.textContent = item.product_name;
+        title.textContent = item.product_name || T.no_name;
+
+        productHeader.appendChild(title);
 
         const details = document.createElement("div");
         details.className = "small text-muted";
@@ -1122,7 +1204,7 @@ function renderCart() {
         controls.append(quantityBox, subtotalBox);
 
         card.append(
-            title,
+            productHeader,
             details,
             barcode,
             priceLabel,

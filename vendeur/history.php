@@ -4,7 +4,6 @@ require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
 
 require_once __DIR__ . "/../includes/languages.php";
-require_once __DIR__ . "/../includes/sidebar.php";
 
 $isArabic = ($lang === "ar");
 $dir = $isArabic ? "rtl" : "ltr";
@@ -50,24 +49,6 @@ function localDate($value): string
         return (string) $value;
     }
 }
-
-// DETECT PRODUCT IMAGE COLUMN
-
-$imageColumn = null;
-
-$columnsStmt = $pdo->query("SHOW COLUMNS FROM products");
-$productColumns = $columnsStmt->fetchAll(PDO::FETCH_COLUMN);
-
-foreach (["image", "image_path", "image_url", "photo", "picture"] as $column) {
-    if (in_array($column, $productColumns, true)) {
-        $imageColumn = $column;
-        break;
-    }
-}
-
-$imageSelect = $imageColumn
-    ? "p.`" . $imageColumn . "` AS product_image"
-    : "NULL AS product_image";
 
 // LOAD SALES
 
@@ -137,7 +118,7 @@ $detailsStmt = $pdo->query("
 
         p.name AS product_name,
         p.brand,
-        $imageSelect,
+        p.image_url AS product_image,
 
         pv.color,
         pv.size,
@@ -311,13 +292,16 @@ foreach ($sales as $sale) {
             border-radius: 12px;
         }
 
+        /* PRODUCT IMAGE */
+
         .product-image {
             width: 55px;
             height: 55px;
             object-fit: cover;
             border-radius: 8px;
             border: 1px solid #eee;
-            background: #f8f9fa;
+            display: block;
+            flex-shrink: 0;
         }
 
         .amount-positive {
@@ -387,6 +371,10 @@ foreach ($sales as $sale) {
 </head>
 
 <body>
+
+<?php
+require_once __DIR__ . "/../includes/sidebar.php";
+?>
 
 <div class="ss-with-sidebar">
 
@@ -713,15 +701,6 @@ foreach ($sales as $sale) {
                                     (string) ($detail["product_image"] ?? "")
                                 );
 
-                                if ($image !== "") {
-                                    if (!preg_match('#^(https?://|//|/)#i', $image)) {
-                                        $image = "../" . ltrim(
-                                            preg_replace('#^\./#', '', $image),
-                                            '/'
-                                        );
-                                    }
-                                }
-
                             ?>
 
                             <tr>
@@ -735,7 +714,8 @@ foreach ($sales as $sale) {
                                                 src="<?= h($image) ?>"
                                                 class="product-image"
                                                 alt="<?= h($detail["product_name"]) ?>"
-                                                onerror="this.style.display='none'"
+                                                loading="lazy"
+                                                onerror="this.remove();"
                                             >
                                         <?php endif; ?>
 

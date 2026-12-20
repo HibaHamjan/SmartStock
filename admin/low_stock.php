@@ -262,6 +262,7 @@ $productsQuery = $pdo->prepare(
         p.id AS product_id,
         p.name AS product_name,
         p.brand,
+        p.image_url,
         c.name AS category_name,
         pv.id AS variant_id,
         pv.barcode,
@@ -319,8 +320,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
         body {
             background: #f8f9fc;
         }
-
-        /* SIDEBAR WHITE THEME */
 
         .ss-sidebar {
             background: #ffffff !important;
@@ -381,8 +380,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             min-height: 100vh;
         }
 
-        /* PAGE */
-
         .page-container {
             max-width: 1450px;
             margin: 0 auto;
@@ -426,8 +423,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             transform: translateY(-2px);
         }
 
-        /* STATISTICS */
-
         .summary-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -454,8 +449,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             font-size: 27px;
             font-weight: bold;
         }
-
-        /* FILTERS AND TABLE */
 
         .filter-card,
         .table-card {
@@ -544,8 +537,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             color: #333;
         }
 
-        /* TABLE */
-
         .table-responsive {
             overflow-x: auto;
         }
@@ -574,6 +565,22 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
         .products-table tr:hover td {
             background: #fafaff;
+        }
+
+        .product-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 170px;
+        }
+
+        .product-thumbnail {
+            width: 52px;
+            height: 52px;
+            object-fit: cover;
+            border-radius: 8px;
+            border: 1px solid #eee;
+            flex-shrink: 0;
         }
 
         .product-name {
@@ -631,8 +638,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             white-space: nowrap;
         }
 
-        /* RESPONSIVE */
-
         @media(max-width: 900px) {
 
             .ss-with-sidebar {
@@ -685,8 +690,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
     <div class="page-container">
 
-        <!-- HEADER -->
-
         <header class="page-header">
 
             <div>
@@ -704,8 +707,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             </a>
 
         </header>
-
-        <!-- STATISTICS -->
 
         <div class="summary-grid">
 
@@ -730,8 +731,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             </div>
 
         </div>
-
-        <!-- FILTERS -->
 
         <div class="filter-card">
 
@@ -882,8 +881,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
         </div>
 
-        <!-- TABLE -->
-
         <div class="table-card">
 
             <div class="table-title">
@@ -931,13 +928,32 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
                                     $quantity = (int) $product["quantity"];
                                     $minimum = (int) $product["min_stock"];
                                     $isOut = ($quantity === 0);
+
+                                    // Cloudinary URL or empty value
+                                    $imageUrl = trim(
+                                        (string) ($product["image_url"] ?? "")
+                                    );
                                 ?>
 
                                 <tr>
 
                                     <td>
-                                        <div class="product-name">
-                                            <?= escapeLowStock($product["product_name"]) ?>
+                                        <div class="product-info">
+
+                                            <?php if ($imageUrl !== ""): ?>
+                                                <img
+                                                    src="<?= escapeLowStock($imageUrl) ?>"
+                                                    alt="<?= escapeLowStock($product["product_name"]) ?>"
+                                                    class="product-thumbnail"
+                                                    loading="lazy"
+                                                    onerror="this.remove();"
+                                                >
+                                            <?php endif; ?>
+
+                                            <span class="product-name">
+                                                <?= escapeLowStock($product["product_name"]) ?>
+                                            </span>
+
                                         </div>
                                     </td>
 

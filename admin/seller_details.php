@@ -18,7 +18,7 @@ if (!$userId || $userId <= 0) {
     exit;
 }
 
-if (!preg_match('/^\d{4}-\d{2}$/', $selectedMonth)) {
+if (!is_string($selectedMonth) || !preg_match('/^\d{4}-\d{2}$/', $selectedMonth)) {
     $selectedMonth = date("Y-m");
 }
 
@@ -117,6 +117,7 @@ if (!empty($sales)) {
 
             p.name AS product_name,
             p.brand,
+            p.image_url,
 
             pv.sku,
             pv.barcode,
@@ -436,11 +437,30 @@ function sellerDate($value): string
             text-align: start;
             font-size: 13px;
             white-space: nowrap;
+            vertical-align: middle;
         }
 
         .product-table th {
             background: #f8f9fa;
             color: #555;
+        }
+
+        /* PRODUCT IMAGE */
+
+        .seller-product-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 190px;
+        }
+
+        .seller-product-image {
+            width: 55px;
+            height: 55px;
+            object-fit: cover;
+            border-radius: 8px;
+            border: 1px solid #eee;
+            flex-shrink: 0;
         }
 
         .sale-profit {
@@ -623,7 +643,7 @@ function sellerDate($value): string
         <div class="summary-card sayyar">
 
             <h3>
-                <?= $isArabic ? "Sayyar" : "Sayyar" ?>
+                Sayyar
             </h3>
 
             <div class="number">
@@ -896,63 +916,89 @@ function sellerDate($value): string
 
                             <?php foreach ($saleDetails[$sale["id"]] ?? [] as $detail): ?>
 
+                                <?php
+                                    $imageUrl = trim(
+                                        (string) ($detail["image_url"] ?? "")
+                                    );
+                                ?>
+
                                 <tr>
 
                                     <td>
 
-                                        <strong>
-                                            <?= htmlspecialchars(
-                                                $detail["product_name"],
-                                                ENT_QUOTES,
-                                                "UTF-8"
-                                            ) ?>
-                                        </strong>
+                                        <div class="seller-product-info">
 
-                                        <?php if (!empty($detail["brand"])): ?>
+                                            <?php if ($imageUrl !== ""): ?>
 
-                                            <br>
+                                                <img
+                                                    src="<?= htmlspecialchars($imageUrl, ENT_QUOTES, "UTF-8") ?>"
+                                                    alt="<?= htmlspecialchars($detail["product_name"], ENT_QUOTES, "UTF-8") ?>"
+                                                    class="seller-product-image"
+                                                    loading="lazy"
+                                                    onerror="this.remove();"
+                                                >
 
-                                            <small class="text-muted">
-                                                <?= htmlspecialchars(
-                                                    $detail["brand"],
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </small>
+                                            <?php endif; ?>
 
-                                        <?php endif; ?>
+                                            <div>
 
-                                        <?php if (!empty($detail["barcode"])): ?>
+                                                <strong>
+                                                    <?= htmlspecialchars(
+                                                        $detail["product_name"],
+                                                        ENT_QUOTES,
+                                                        "UTF-8"
+                                                    ) ?>
+                                                </strong>
 
-                                            <br>
+                                                <?php if (!empty($detail["brand"])): ?>
 
-                                            <small class="text-muted">
-                                                <?= htmlspecialchars(
-                                                    $detail["barcode"],
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </small>
+                                                    <br>
 
-                                        <?php endif; ?>
+                                                    <small class="text-muted">
+                                                        <?= htmlspecialchars(
+                                                            $detail["brand"],
+                                                            ENT_QUOTES,
+                                                            "UTF-8"
+                                                        ) ?>
+                                                    </small>
 
-                                        <?php if (!empty($detail["color"]) || !empty($detail["size"])): ?>
+                                                <?php endif; ?>
 
-                                            <br>
+                                                <?php if (!empty($detail["barcode"])): ?>
 
-                                            <small class="text-muted">
-                                                <?= htmlspecialchars(
-                                                    trim(
-                                                        ($detail["color"] ?? "") .
-                                                        " " .
-                                                        ($detail["size"] ?? "")
-                                                    ),
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </small>
+                                                    <br>
 
-                                        <?php endif; ?>
+                                                    <small class="text-muted">
+                                                        <?= htmlspecialchars(
+                                                            $detail["barcode"],
+                                                            ENT_QUOTES,
+                                                            "UTF-8"
+                                                        ) ?>
+                                                    </small>
+
+                                                <?php endif; ?>
+
+                                                <?php if (!empty($detail["color"]) || !empty($detail["size"])): ?>
+
+                                                    <br>
+
+                                                    <small class="text-muted">
+                                                        <?= htmlspecialchars(
+                                                            trim(
+                                                                ($detail["color"] ?? "") .
+                                                                " " .
+                                                                ($detail["size"] ?? "")
+                                                            ),
+                                                            ENT_QUOTES,
+                                                            "UTF-8"
+                                                        ) ?>
+                                                    </small>
+
+                                                <?php endif; ?>
+
+                                            </div>
+
+                                        </div>
 
                                     </td>
 
