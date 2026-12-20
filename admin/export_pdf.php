@@ -36,110 +36,83 @@ if ($type === "stock") {
 
     $rows = exportGetStockRows();
 
-    $title = exportText(
-        "Rapport du stock",
-        "تقرير المخزون"
-    );
+    $title = exportText("Rapport du stock", "تقرير المخزون");
 
     $headers = $ar
         ? [
-            "المنتج",
-            "الفئة",
-            "الباركود",
-            "اللون",
-            "المقاس",
-            "الكمية",
-            "حد التنبيه",
-            "ثمن البيع",
-            "ثمن الشراء"
+            "المنتج", "الفئة", "الماركة", "الباركود",
+            "SKU", "اللون", "المقاس", "الكمية",
+            "حد التنبيه", "ثمن البيع (DH)", "ثمن الشراء (DH)"
         ]
         : [
-            "Produit",
-            "Catégorie",
-            "Code-barres",
-            "Couleur",
-            "Taille",
-            "Quantité",
-            "Seuil minimum",
-            "Prix vente (DH)",
-            "Prix achat (DH)"
+            "Produit", "Catégorie", "Marque", "Code-barres",
+            "SKU", "Couleur", "Taille", "Quantité",
+            "Seuil minimum", "Prix vente (DH)", "Prix achat (DH)"
         ];
 
 } elseif ($type === "sales") {
 
     $rows = exportGetSalesRows($from, $to);
 
-    $title = exportText(
-        "Rapport des ventes",
-        "تقرير المبيعات"
-    );
+    $title = exportText("Rapport des ventes", "تقرير المبيعات");
 
     $headers = $ar
         ? [
-            "رقم البيع",
-            "التاريخ",
-            "البائع",
-            "المنتج",
-            "الكمية المباعة",
-            "الكمية المرتجعة",
-            "الكمية المتبقية",
-            "ثمن الوحدة",
-            "المجموع الأصلي",
-            "المبلغ المسترجع",
-            "المجموع الصافي"
+            "رقم البيع", "التاريخ", "البائع", "المنتج",
+            "الباركود", "SKU", "اللون", "المقاس",
+            "الكمية المباعة", "الكمية المرتجعة",
+            "الكمية المتبقية", "ثمن الوحدة (DH)",
+            "المجموع الأصلي (DH)", "المبلغ المسترجع (DH)",
+            "المجموع الصافي (DH)"
         ]
         : [
-            "N° vente",
-            "Date",
-            "Vendeur",
-            "Produit",
-            "Qté vendue",
-            "Qté retournée",
-            "Qté restante",
-            "Prix unité",
-            "Total original",
-            "Remboursé",
-            "Total net"
+            "N° vente", "Date", "Vendeur", "Produit",
+            "Code-barres", "SKU", "Couleur", "Taille",
+            "Qté vendue", "Qté retournée", "Qté restante",
+            "Prix unitaire (DH)", "Total original (DH)",
+            "Montant remboursé (DH)", "Total net (DH)"
         ];
 
 } else {
 
     $rows = exportGetProfitRows($from, $to);
 
-    $title = exportText(
-        "Rapport des bénéfices",
-        "تقرير الأرباح"
-    );
+    $title = exportText("Rapport des bénéfices", "تقرير الأرباح");
 
     $headers = $ar
         ? [
-            "رقم البيع",
-            "التاريخ",
-            "البائع",
-            "المنتج",
-            "الكمية المباعة",
-            "الكمية المرتجعة",
-            "الكمية المتبقية",
-            "ثمن البيع",
-            "ثمن الشراء",
-            "الربح الإجمالي",
-            "Sayyar",
-            "الربح الصافي"
+            "رقم البيع", "التاريخ", "البائع", "المنتج",
+            "الباركود", "SKU", "اللون", "المقاس",
+            "الكمية المباعة", "الكمية المرتجعة",
+            "الكمية المتبقية", "ثمن البيع (DH)",
+            "ثمن الشراء (DH)", "الربح الإجمالي (DH)",
+            "Sayyar (DH)", "الربح الصافي (DH)"
         ]
         : [
-            "N° vente",
-            "Date",
-            "Vendeur",
-            "Produit",
-            "Qté vendue",
-            "Qté retournée",
-            "Qté restante",
-            "Prix vente",
-            "Prix achat",
-            "Bénéfice brut",
-            "Sayyar",
-            "Bénéfice net"
+            "N° vente", "Date", "Vendeur", "Produit",
+            "Code-barres", "SKU", "Couleur", "Taille",
+            "Qté vendue", "Qté retournée", "Qté restante",
+            "Prix vente (DH)", "Prix achat (DH)",
+            "Bénéfice brut (DH)", "Sayyar (DH)",
+            "Bénéfice net (DH)"
         ];
+}
+
+// =====================================
+// FORMATAGE DES VALEURS
+// =====================================
+
+function pdfValue($value): string
+{
+    if ($value === null || $value === "") {
+        return "—";
+    }
+
+    if (is_numeric($value)) {
+        return number_format((float)$value, 2, ".", " ");
+    }
+
+    return (string)$value;
 }
 
 // =====================================
@@ -155,7 +128,9 @@ foreach ($rows as $r) {
         $values = [
             $r["product_name"] ?? "",
             $r["category_name"] ?? "",
+            $r["brand"] ?? "",
             $r["barcode"] ?? "",
+            $r["sku"] ?? "",
             $r["color"] ?? "",
             $r["size"] ?? "",
             $r["quantity"] ?? 0,
@@ -171,6 +146,10 @@ foreach ($rows as $r) {
             $r["created_at"] ?? "",
             $r["seller_name"] ?? "",
             $r["product_name"] ?? "",
+            $r["barcode"] ?? "",
+            $r["sku"] ?? "",
+            $r["color"] ?? "",
+            $r["size"] ?? "",
             $r["sold_quantity"] ?? 0,
             $r["returned_quantity"] ?? 0,
             $r["remaining_quantity"] ?? 0,
@@ -187,6 +166,10 @@ foreach ($rows as $r) {
             $r["created_at"] ?? "",
             $r["seller_name"] ?? "",
             $r["product_name"] ?? "",
+            $r["barcode"] ?? "",
+            $r["sku"] ?? "",
+            $r["color"] ?? "",
+            $r["size"] ?? "",
             $r["sold_quantity"] ?? 0,
             $r["returned_quantity"] ?? 0,
             $r["remaining_quantity"] ?? 0,
@@ -200,21 +183,22 @@ foreach ($rows as $r) {
 
     $bodyRows .= "<tr>";
 
-    foreach ($values as $value) {
+    foreach ($values as $index => $value) {
 
-        $display = ($value === null || $value === "")
-            ? "—"
-            : (string)$value;
+        $display = pdfValue($value);
 
-        $bodyRows .= "<td>"
+        $bodyRows .= '<td>'
             . exportEscape($display)
-            . "</td>";
+            . '</td>';
     }
 
     $bodyRows .= "</tr>";
 }
 
-// Aucune donnée
+// =====================================
+// AUCUNE DONNÉE
+// =====================================
+
 if ($bodyRows === "") {
 
     $bodyRows = '<tr><td colspan="' . count($headers) . '">'
@@ -271,14 +255,14 @@ $html = '
 
     body {
         font-family: dejavusans;
-        font-size: 9px;
+        font-size: 8px;
         color: #252525;
         direction: ' . $direction . ';
     }
 
     h1 {
         color: #5148d9;
-        font-size: 18px;
+        font-size: 17px;
         margin-bottom: 8px;
         text-align: ' . $textAlign . ';
     }
@@ -303,18 +287,18 @@ $html = '
     th {
         background-color: #6c63ff;
         color: #ffffff;
-        padding: 7px 4px;
+        padding: 6px 3px;
         text-align: center;
-        font-size: 8px;
+        font-size: 7px;
         font-weight: bold;
     }
 
     td {
         border: 1px solid #dddddd;
-        padding: 6px 4px;
+        padding: 5px 3px;
         text-align: center;
         vertical-align: middle;
-        font-size: 8px;
+        font-size: 7px;
         word-wrap: break-word;
     }
 

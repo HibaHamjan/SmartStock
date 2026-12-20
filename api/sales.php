@@ -16,6 +16,8 @@ function respond(int $status, array $data): void
     exit;
 }
 
+// AUTHENTICATION
+
 if (!isLoggedIn()) {
     respond(401, [
         "success" => false,
@@ -30,6 +32,8 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     ]);
 }
 
+// REQUEST
+
 $data = json_decode(
     file_get_contents("php://input"),
     true
@@ -41,6 +45,8 @@ if (!is_array($data)) {
         "message" => "Données invalides."
     ]);
 }
+
+// CSRF
 
 $token = $data["csrf_token"] ?? "";
 
@@ -55,6 +61,19 @@ if (
     ]);
 }
 
+// VALIDATE USER
+
+$userId = (int) ($_SESSION["user_id"] ?? 0);
+
+if ($userId < 1) {
+    respond(401, [
+        "success" => false,
+        "message" => "Session utilisateur invalide."
+    ]);
+}
+
+// VALIDATE CART
+
 $items = $data["items"] ?? [];
 
 if (
@@ -68,14 +87,7 @@ if (
     ]);
 }
 
-$userId = (int) $_SESSION["user_id"];
-
-
-/*
-================================================
-CALCUL SAYYAR
-================================================
-*/
+// SAYYAR
 
 function calculateSayyar(float $grossProfitPerUnit): float
 {
@@ -90,17 +102,29 @@ function calculateSayyar(float $grossProfitPerUnit): float
     return 10;
 }
 
-
 try {
 
     $pdo->beginTransaction();
 
+    // VERIFY USER
 
-    /*
-    ================================================
-    1. VALIDATION ET REGROUPEMENT DU PANIER
-    ================================================
-    */
+    $userStmt = $pdo->prepare("
+        SELECT id
+        FROM users
+        WHERE id = ?
+          AND active = 1
+        FOR UPDATE
+    ");
+
+    $userStmt->execute([$userId]);
+
+    if (!$userStmt->fetchColumn()) {
+        throw new RuntimeException(
+            "Utilisateur invalide."
+        );
+    }
+
+    // VALIDATE AND GROUP CART
 
     $quantities = [];
     $prices = [];
@@ -136,19 +160,11 @@ try {
             );
         }
 
-
-        /*
-        Même variante avec deux lignes :
-        on refuse pour éviter des prix différents
-        pour une même variante dans une seule vente.
-        */
-
-        if (array_key_exists($variantId, $prices)) {
+        if (isset($quantities[$variantId])) {
             throw new RuntimeException(
                 "Une variante ne peut pas apparaître plusieurs fois dans le panier."
             );
         }
-
 
         $rawPrice = $item["unit_price"] ?? null;
 
@@ -166,22 +182,13 @@ try {
             );
         }
 
-
         $quantities[$variantId] = $quantity;
-
         $prices[$variantId] = $rawPrice;
-
     }
-
 
     ksort($quantities);
 
-
-    /*
-    ================================================
-    2. VERROUILLER ET VERIFIER LES VARIANTES
-    ================================================
-    */
+    // PREPARE FINANCIAL TOTALS
 
     $validatedItems = [];
 
@@ -190,6 +197,7 @@ try {
     $totalSayyar = 0;
     $totalNetProfit = 0;
 
+    // LOCK AND CHECK VARIANTS
 
     $selectStmt = $pdo->prepare("
         SELECT
@@ -211,15 +219,11 @@ try {
         FOR UPDATE
     ");
 
-
     foreach ($quantities as $variantId => $quantity) {
 
-        $selectStmt->execute([
-            $variantId
-        ]);
+        $selectStmt->execute([$variantId]);
 
         $variant = $selectStmt->fetch(PDO::FETCH_ASSOC);
-
 
         if (
             !$variant ||
@@ -231,7 +235,6 @@ try {
             );
         }
 
-
         if ((int) $variant["quantity"] < $quantity) {
             throw new RuntimeException(
                 "Stock insuffisant pour : " .
@@ -239,32 +242,35 @@ try {
             );
         }
 
-
-        /*
-        Prix de vente :
-        prix saisi par le vendeur,
-        sinon prix enregistré dans la base.
-        */
+        // SALE PRICE
 
         $rawPrice = $prices[$variantId];
 
-        $unitPrice = round(
-            (float) ($rawPrice ?? $variant["sale_price"]),
-            2
-        );
+        if ($rawPrice === null) {
+            $rawPrice = $variant["sale_price"];
+        }
 
+        if ($rawPrice === null || $rawPrice === "") {
+            throw new RuntimeException(
+                "Prix de vente non défini pour : " .
+                $variant["product_name"]
+            );
+        }
+
+        $unitPrice = round((float) $rawPrice, 2);
 
         $unitCost = round(
             (float) $variant["purchase_price"],
             2
         );
 
-
         if (
             !is_finite($unitPrice) ||
             !is_finite($unitCost) ||
             $unitPrice < 0 ||
-            $unitCost < 0
+            $unitCost < 0 ||
+            $unitPrice > 99999999.99 ||
+            $unitCost > 99999999.99
         ) {
             throw new RuntimeException(
                 "Prix invalide pour : " .
@@ -272,61 +278,51 @@ try {
             );
         }
 
-
-        /*
-        ============================================
-        3. CALCULS FINANCIERS
-        ============================================
-        */
+        // SUBTOTAL
 
         $subtotal = round(
             $unitPrice * $quantity,
             2
         );
 
+        // GROSS PROFIT PER UNIT
 
-        // Bénéfice brut par unité.
         $grossProfitPerUnit = round(
             $unitPrice - $unitCost,
             2
         );
 
+        // GROSS PROFIT
 
-        // Bénéfice brut total.
         $grossProfit = round(
             $grossProfitPerUnit * $quantity,
             2
         );
 
+        // SAYYAR
 
-        // Sayyar par unité.
         $sayyarPerUnit = calculateSayyar(
             $grossProfitPerUnit
         );
 
-
-        // Sayyar total.
         $sayyar = round(
             $sayyarPerUnit * $quantity,
             2
         );
 
+        // NET PROFIT
 
-        // Bénéfice net.
         $netProfit = round(
             $grossProfit - $sayyar,
             2
         );
 
+        // TOTALS
 
         $total += $subtotal;
-
         $totalGrossProfit += $grossProfit;
-
         $totalSayyar += $sayyar;
-
         $totalNetProfit += $netProfit;
-
 
         $validatedItems[] = [
             "variant_id" => (int) $variant["id"],
@@ -338,9 +334,9 @@ try {
             "sayyar" => $sayyar,
             "net_profit" => $netProfit
         ];
-
     }
 
+    // ROUND TOTALS
 
     $total = round($total, 2);
 
@@ -359,12 +355,7 @@ try {
         2
     );
 
-
-    /*
-    ================================================
-    4. CREER LA VENTE
-    ================================================
-    */
+    // CREATE SALE
 
     $saleStmt = $pdo->prepare("
         INSERT INTO sales (
@@ -382,12 +373,7 @@ try {
 
     $saleId = (int) $pdo->lastInsertId();
 
-
-    /*
-    ================================================
-    5. ENREGISTRER LES DETAILS
-    ================================================
-    */
+    // INSERT SALE DETAILS
 
     $detailStmt = $pdo->prepare("
         INSERT INTO sale_details (
@@ -401,28 +387,16 @@ try {
         VALUES (?, ?, ?, ?, ?, ?)
     ");
 
-
-    /*
-    ================================================
-    6. METTRE A JOUR LE STOCK
-    ================================================
-    */
+    // UPDATE STOCK
 
     $updateStmt = $pdo->prepare("
         UPDATE product_variants
-
         SET quantity = quantity - ?
-
         WHERE id = ?
           AND quantity >= ?
     ");
 
-
-    /*
-    ================================================
-    7. ENREGISTRER LE MOUVEMENT DE STOCK
-    ================================================
-    */
+    // STOCK MOVEMENT
 
     $movementStmt = $pdo->prepare("
         INSERT INTO stock_movements (
@@ -435,8 +409,9 @@ try {
         VALUES (?, ?, 'sale', ?, ?)
     ");
 
-
     foreach ($validatedItems as $item) {
+
+        // SAVE DETAIL
 
         $detailStmt->execute([
             $saleId,
@@ -447,6 +422,7 @@ try {
             $item["subtotal"]
         ]);
 
+        // DECREASE STOCK
 
         $updateStmt->execute([
             $item["quantity"],
@@ -454,13 +430,13 @@ try {
             $item["quantity"]
         ]);
 
-
         if ($updateStmt->rowCount() !== 1) {
             throw new RuntimeException(
                 "Impossible de mettre à jour le stock."
             );
         }
 
+        // RECORD MOVEMENT
 
         $movementStmt->execute([
             $item["variant_id"],
@@ -468,34 +444,21 @@ try {
             -$item["quantity"],
             "Vente #" . $saleId
         ]);
-
     }
 
-
-    /*
-    ================================================
-    8. CONFIRMER LA TRANSACTION
-    ================================================
-    */
+    // COMMIT
 
     $pdo->commit();
-
 
     respond(200, [
         "success" => true,
         "message" => "Vente enregistrée avec succès.",
-
         "sale_id" => $saleId,
-
         "total" => $total,
-
         "gross_profit" => $totalGrossProfit,
-
         "sayyar" => $totalSayyar,
-
         "net_profit" => $totalNetProfit
     ]);
-
 
 } catch (Throwable $e) {
 
@@ -511,5 +474,4 @@ try {
         "success" => false,
         "message" => $e->getMessage()
     ]);
-
 }

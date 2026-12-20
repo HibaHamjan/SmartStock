@@ -7,7 +7,12 @@ header("Content-Type: application/json; charset=utf-8");
 function respondCancel(int $status, array $data): void
 {
     http_response_code($status);
-    echo json_encode($data, JSON_UNESCAPED_UNICODE);
+
+    echo json_encode(
+        $data,
+        JSON_UNESCAPED_UNICODE
+    );
+
     exit;
 }
 
@@ -27,9 +32,12 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     ]);
 }
 
-// REQUEST
+// REQUEST DATA
 
-$data = json_decode(file_get_contents("php://input"), true);
+$data = json_decode(
+    file_get_contents("php://input"),
+    true
+);
 
 if (!is_array($data)) {
     respondCancel(400, [
@@ -53,7 +61,7 @@ if (
     ]);
 }
 
-// VALIDATION
+// INPUT VALIDATION
 
 $saleId = filter_var(
     $data["sale_id"] ?? null,
@@ -62,14 +70,18 @@ $saleId = filter_var(
 
 $reason = trim((string) ($data["reason"] ?? ""));
 
-if ($saleId === false || $saleId === null || $saleId < 1) {
+if (
+    $saleId === false ||
+    $saleId === null ||
+    $saleId < 1
+) {
     respondCancel(422, [
         "success" => false,
         "message" => "Identifiant de vente invalide."
     ]);
 }
 
-if (mb_strlen($reason) > 255) {
+if (mb_strlen($reason, "UTF-8") > 255) {
     respondCancel(422, [
         "success" => false,
         "message" => "Le motif ne doit pas dépasser 255 caractères."
@@ -85,13 +97,13 @@ if ($userId < 1) {
     ]);
 }
 
-// PROCESS CANCELLATION
+// CANCELLATION PROCESS
 
 try {
 
     $pdo->beginTransaction();
 
-    // Vérifier l'utilisateur.
+    // VERIFY ACTIVE USER
 
     $userStmt = $pdo->prepare("
         SELECT id
@@ -104,11 +116,12 @@ try {
     $userStmt->execute([$userId]);
 
     if (!$userStmt->fetchColumn()) {
-        throw new RuntimeException("Utilisateur invalide.");
+        throw new RuntimeException(
+            "Utilisateur invalide."
+        );
     }
 
-    // Verrouiller la vente.
-    // Cette étape empêche une annulation simultanée avec un retour.
+    // LOCK SALE
 
     $saleStmt = $pdo->prepare("
         SELECT id, status
@@ -122,7 +135,9 @@ try {
     $sale = $saleStmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$sale) {
-        throw new RuntimeException("Vente introuvable.");
+        throw new RuntimeException(
+            "Vente introuvable."
+        );
     }
 
     if ($sale["status"] === "cancelled") {
@@ -137,17 +152,16 @@ try {
         );
     }
 
-    // Calculer uniquement les quantités qui n'ont pas déjà été retournées.
+    // GET SALE DETAILS AND RETURNED QUANTITIES
 
     $detailsStmt = $pdo->prepare("
         SELECT
             sd.variant_id,
+            SUM(sd.quantity) AS sold_quantity,
             SUM(
-                GREATEST(
-                    sd.quantity - COALESCE(rd.returned_quantity, 0),
-                    0
-                )
-            ) AS remaining_quantity
+                COALESCE(rd.returned_quantity, 0)
+            ) AS returned_quantity
+
         FROM sale_details sd
 
         LEFT JOIN (
@@ -156,11 +170,13 @@ try {
                 SUM(quantity) AS returned_quantity
             FROM return_details
             GROUP BY sale_detail_id
-        ) rd ON rd.sale_detail_id = sd.id
+        ) rd
+            ON rd.sale_detail_id = sd.id
 
         WHERE sd.sale_id = ?
 
         GROUP BY sd.variant_id
+
         ORDER BY sd.variant_id
     ");
 
@@ -174,7 +190,61 @@ try {
         );
     }
 
-    // RESTORE ONLY REMAINING STOCK
+    // CALCUL REMAINING QUANTITIES
+
+    $restockItems = [];
+
+    foreach ($details as $detail) {
+
+        $variantId = (int) $detail["variant_id"];
+        $soldQuantity = (int) $detail["sold_quantity"];
+        $returnedQuantity = (int) $detail["returned_quantity"];
+
+        if (
+            $variantId < 1 ||
+            $soldQuantity < 1 ||
+            $returnedQuantity < 0 ||
+            $returnedQuantity > $soldQuantity
+        ) {
+            throw new RuntimeException(
+                "Quantités de vente ou de retour invalides."
+            );
+        }
+
+        $remainingQuantity =
+            $soldQuantity - $returnedQuantity;
+
+        if ($remainingQuantity > 0) {
+            $restockItems[] = [
+                "variant_id" => $variantId,
+                "quantity" => $remainingQuantity
+            ];
+        }
+    }
+
+    // LOCK ALL VARIANTS BEFORE RESTOCKING
+
+    $variantStmt = $pdo->prepare("
+        SELECT id
+        FROM product_variants
+        WHERE id = ?
+        FOR UPDATE
+    ");
+
+    foreach ($restockItems as $item) {
+
+        $variantStmt->execute([
+            $item["variant_id"]
+        ]);
+
+        if (!$variantStmt->fetchColumn()) {
+            throw new RuntimeException(
+                "Une variante de produit est introuvable."
+            );
+        }
+    }
+
+    // RESTORE STOCK
 
     $stockStmt = $pdo->prepare("
         UPDATE product_variants
@@ -182,7 +252,7 @@ try {
         WHERE id = ?
     ");
 
-    // STOCK MOVEMENT
+    // STOCK MOVEMENTS
 
     $movementStmt = $pdo->prepare("
         INSERT INTO stock_movements (
@@ -198,34 +268,17 @@ try {
     $restoredItems = 0;
     $restoredQuantity = 0;
 
-    foreach ($details as $detail) {
+    foreach ($restockItems as $item) {
 
-        $variantId = (int) $detail["variant_id"];
-        $quantity = (int) $detail["remaining_quantity"];
-
-        if ($variantId < 1 || $quantity < 0) {
-            throw new RuntimeException(
-                "Détails de vente invalides."
-            );
-        }
-
-        // Si toute la quantité a déjà été retournée,
-        // aucune restauration supplémentaire n'est nécessaire.
-
-        if ($quantity === 0) {
-            continue;
-        }
+        $variantId = $item["variant_id"];
+        $quantity = $item["quantity"];
 
         $stockStmt->execute([
             $quantity,
             $variantId
         ]);
 
-        if ($stockStmt->rowCount() !== 1) {
-            throw new RuntimeException(
-                "Impossible de restaurer le stock du produit."
-            );
-        }
+        // RECORD MOVEMENT
 
         $movementStmt->execute([
             $variantId,
@@ -239,13 +292,13 @@ try {
         $restoredQuantity += $quantity;
     }
 
-    // ANNULER LA VENTE
+    // MARK SALE AS CANCELLED
 
     $cancelStmt = $pdo->prepare("
         UPDATE sales
         SET
             status = 'cancelled',
-            cancelled_at = NOW(),
+            cancelled_at = UTC_TIMESTAMP(),
             cancelled_by = ?,
             cancellation_reason = ?
         WHERE id = ?
@@ -263,6 +316,8 @@ try {
             "La vente n'a pas pu être annulée."
         );
     }
+
+    // COMMIT
 
     $pdo->commit();
 

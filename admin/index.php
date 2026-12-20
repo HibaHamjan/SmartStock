@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../includes/languages.php';
 requireLogin('../index.php');
+
 $currentUser = getCurrentUser();
 
 if (empty($_SESSION['csrf_token'])) {
@@ -15,26 +16,62 @@ $moroccoTimezone = new DateTimeZone('Africa/Casablanca');
 $utcTimezone = new DateTimeZone('UTC');
 
 $nowLocal = new DateTimeImmutable('now', $moroccoTimezone);
+
 $todayLocal = $nowLocal->setTime(0, 0, 0);
 $tomorrowLocal = $todayLocal->modify('+1 day');
 
-$monthStartLocal = $nowLocal->modify('first day of this month')->setTime(0, 0, 0);
+$monthStartLocal = $nowLocal
+    ->modify('first day of this month')
+    ->setTime(0, 0, 0);
+
 $nextMonthLocal = $monthStartLocal->modify('+1 month');
 
-$todayStartUtc = $todayLocal->setTimezone($utcTimezone)->format('Y-m-d H:i:s');
-$todayEndUtc = $tomorrowLocal->setTimezone($utcTimezone)->format('Y-m-d H:i:s');
+$todayStartUtc = $todayLocal
+    ->setTimezone($utcTimezone)
+    ->format('Y-m-d H:i:s');
 
-$monthStartUtc = $monthStartLocal->setTimezone($utcTimezone)->format('Y-m-d H:i:s');
-$monthEndUtc = $nextMonthLocal->setTimezone($utcTimezone)->format('Y-m-d H:i:s');
+$todayEndUtc = $tomorrowLocal
+    ->setTimezone($utcTimezone)
+    ->format('Y-m-d H:i:s');
+
+$monthStartUtc = $monthStartLocal
+    ->setTimezone($utcTimezone)
+    ->format('Y-m-d H:i:s');
+
+$monthEndUtc = $nextMonthLocal
+    ->setTimezone($utcTimezone)
+    ->format('Y-m-d H:i:s');
 
 $isArabic = ($lang === 'ar');
 $dir = $isArabic ? 'rtl' : 'ltr';
+
+// حماية النصوص
+function h($value): string
+{
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
+
+/*
+|--------------------------------------------------------------------------
+| عدد المنتجات النشطة
+|--------------------------------------------------------------------------
+*/
 
 $totalProducts = (int)$pdo->query("
     SELECT COUNT(*)
     FROM products
     WHERE active = 1
 ")->fetchColumn();
+
+/*
+|--------------------------------------------------------------------------
+| عدد المتغيرات ذات المخزون المنخفض
+|--------------------------------------------------------------------------
+*/
 
 $lowStock = (int)$pdo->query("
     SELECT COUNT(*)
@@ -45,7 +82,16 @@ $lowStock = (int)$pdo->query("
       AND pv.quantity <= pv.min_stock
 ")->fetchColumn();
 
-// مجموع المبيعات المحتفظ بها بعد احتساب الإرجاعات
+/*
+|--------------------------------------------------------------------------
+| حساب صافي المبيعات بعد الإرجاعات
+|--------------------------------------------------------------------------
+| - المبيعات الملغاة مستثناة.
+| - الكميات المرتجعة لا تدخل في المبيعات.
+| - البيع المرتجع بالكامل يصبح صافي مبيعاته صفراً.
+|--------------------------------------------------------------------------
+*/
+
 $salesAmountSql = "
     SELECT COALESCE(
         SUM(
@@ -57,31 +103,143 @@ $salesAmountSql = "
         0
     )
     FROM sales s
-    INNER JOIN sale_details sd ON sd.sale_id = s.id
+
+    INNER JOIN sale_details sd
+        ON sd.sale_id = s.id
+
     LEFT JOIN (
         SELECT
             rd.sale_detail_id,
             SUM(rd.quantity) AS returned_quantity
         FROM return_details rd
         GROUP BY rd.sale_detail_id
-    ) ret ON ret.sale_detail_id = sd.id
+    ) ret
+        ON ret.sale_detail_id = sd.id
+
     WHERE s.status = 'completed'
 ";
 
-$totalSales = (float)$pdo->query($salesAmountSql)->fetchColumn();
+// إجمالي المبيعات الصافي
+$totalSales = (float)$pdo
+    ->query($salesAmountSql)
+    ->fetchColumn();
 
 // مبيعات اليوم حسب توقيت المغرب
 $stmt = $pdo->prepare(
-    $salesAmountSql . " AND s.created_at >= ? AND s.created_at < ?"
+    $salesAmountSql . "
+        AND s.created_at >= ?
+        AND s.created_at < ?
+    "
 );
-$stmt->execute([$todayStartUtc, $todayEndUtc]);
+
+$stmt->execute([
+    $todayStartUtc,
+    $todayEndUtc
+]);
+
 $todaySales = (float)$stmt->fetchColumn();
 
-// ترتيب البائعين خلال الشهر الحالي
+/*
+|--------------------------------------------------------------------------
+| حساب الربح الصافي بعد الإرجاعات وخصم Sayyar
+|--------------------------------------------------------------------------
+|
+| الهامش = ثمن البيع - ثمن الشراء
+|
+| إذا كان الهامش أقل من 0:
+| Sayyar = 0
+|
+| إذا كان الهامش من 0 إلى أقل من 100:
+| Sayyar = 10
+|
+| إذا كان الهامش 100 أو أكثر:
+| Sayyar = 20
+|
+| الربح = (الهامش - Sayyar) × الكمية المتبقية
+|
+|--------------------------------------------------------------------------
+*/
+
+$profitSql = "
+    SELECT COALESCE(
+        SUM(
+            GREATEST(
+                sd.quantity - COALESCE(ret.returned_quantity, 0),
+                0
+            ) * (
+                (
+                    sd.unit_price - COALESCE(sd.unit_cost, 0)
+                )
+                -
+                CASE
+                    WHEN (
+                        sd.unit_price - COALESCE(sd.unit_cost, 0)
+                    ) < 0
+                        THEN 0
+
+                    WHEN (
+                        sd.unit_price - COALESCE(sd.unit_cost, 0)
+                    ) >= 100
+                        THEN 20
+
+                    ELSE 10
+                END
+            )
+        ),
+        0
+    )
+    FROM sales s
+
+    INNER JOIN sale_details sd
+        ON sd.sale_id = s.id
+
+    LEFT JOIN (
+        SELECT
+            rd.sale_detail_id,
+            SUM(rd.quantity) AS returned_quantity
+        FROM return_details rd
+        GROUP BY rd.sale_detail_id
+    ) ret
+        ON ret.sale_detail_id = sd.id
+
+    WHERE s.status = 'completed'
+";
+
+// الربح الصافي الإجمالي
+$totalProfit = (float)$pdo
+    ->query($profitSql)
+    ->fetchColumn();
+
+// ربح اليوم حسب توقيت المغرب
+$stmt = $pdo->prepare(
+    $profitSql . "
+        AND s.created_at >= ?
+        AND s.created_at < ?
+    "
+);
+
+$stmt->execute([
+    $todayStartUtc,
+    $todayEndUtc
+]);
+
+$todayProfit = (float)$stmt->fetchColumn();
+
+/*
+|--------------------------------------------------------------------------
+| ترتيب البائعين خلال الشهر الحالي
+|--------------------------------------------------------------------------
+| - المبيعات الملغاة مستثناة.
+| - الكميات المرتجعة مستثناة.
+| - البيع المرتجع بالكامل لا يدخل في عدد المبيعات.
+|--------------------------------------------------------------------------
+*/
+
 $rankingSql = "
     SELECT
         u.id,
         u.full_name,
+
         COALESCE(
             SUM(
                 GREATEST(
@@ -91,34 +249,58 @@ $rankingSql = "
             ),
             0
         ) AS total_sales,
-        COUNT(DISTINCT s.id) AS sales_count
+
+        COUNT(
+            DISTINCT CASE
+                WHEN GREATEST(
+                    sd.quantity - COALESCE(ret.returned_quantity, 0),
+                    0
+                ) > 0
+                THEN s.id
+                ELSE NULL
+            END
+        ) AS sales_count
+
     FROM users u
+
     LEFT JOIN sales s
         ON s.user_id = u.id
         AND s.status = 'completed'
         AND s.created_at >= ?
         AND s.created_at < ?
-    LEFT JOIN sale_details sd ON sd.sale_id = s.id
+
+    LEFT JOIN sale_details sd
+        ON sd.sale_id = s.id
+
     LEFT JOIN (
         SELECT
             rd.sale_detail_id,
             SUM(rd.quantity) AS returned_quantity
         FROM return_details rd
         GROUP BY rd.sale_detail_id
-    ) ret ON ret.sale_detail_id = sd.id
+    ) ret
+        ON ret.sale_detail_id = sd.id
+
     WHERE u.active = 1
-    GROUP BY u.id, u.full_name
-    ORDER BY total_sales DESC, sales_count DESC, u.full_name ASC
+
+    GROUP BY
+        u.id,
+        u.full_name
+
+    ORDER BY
+        total_sales DESC,
+        sales_count DESC,
+        u.full_name ASC
 ";
 
 $stmt = $pdo->prepare($rankingSql);
-$stmt->execute([$monthStartUtc, $monthEndUtc]);
-$sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-function h($value): string
-{
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
-}
+$stmt->execute([
+    $monthStartUtc,
+    $monthEndUtc
+]);
+
+$sellerRanking = $stmt->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <!DOCTYPE html>
@@ -292,22 +474,20 @@ function h($value): string
             overflow-wrap: anywhere;
         }
 
-        /* مجموع المبيعات المحتفظ بها: أحمر */
-        .ss-card-grid .ss-stat-card:nth-child(2) h3,
-        .ss-card-grid .ss-stat-card:nth-child(2) .ss-stat-number {
-            color: #dc3545;
-        }
-
-        /* صافي الربح: أخضر */
-        .ss-stat-card.net-profit h3,
-        .ss-stat-card.net-profit .ss-stat-number {
-            color: #198754;
-        }
-
         .ss-stat-hint {
             font-size: 12px;
             color: #777;
             margin-top: 10px;
+        }
+
+        .ss-low-stock-card h3,
+        .ss-low-stock-card .ss-stat-number {
+            color: #dc3545;
+        }
+
+        .ss-profit-card h3,
+        .ss-profit-card .ss-stat-number {
+            color: #198754;
         }
 
         .ss-panel {
@@ -515,6 +695,7 @@ function h($value): string
     <?php endif; ?>
 
     <header class="ss-topbar">
+
         <div>
             <h1 class="mb-1">SmartStock</h1>
 
@@ -525,6 +706,7 @@ function h($value): string
         </div>
 
         <div class="ss-header-actions">
+
             <div class="ss-notification">
 
                 <button
@@ -541,6 +723,7 @@ function h($value): string
                             <?= (int)$unreadNotifications ?>
                         </span>
                     <?php endif; ?>
+
                 </button>
 
                 <div class="ss-notification-dropdown" id="notificationDropdown">
@@ -579,15 +762,22 @@ function h($value): string
 
                     <?php if ($unreadNotifications > 0): ?>
 
-                        <button type="button" class="ss-read-all" id="markNotificationsRead">
+                        <button
+                            type="button"
+                            class="ss-read-all"
+                            id="markNotificationsRead"
+                        >
                             <?= $isArabic ? 'تحديد الكل كمقروء' : 'Tout marquer comme lu' ?>
                         </button>
 
                     <?php endif; ?>
 
                 </div>
+
             </div>
+
         </div>
+
     </header>
 
     <h2 class="mb-2"><?= h(t('dashboard')) ?></h2>
@@ -600,6 +790,7 @@ function h($value): string
     </p>
 
     <!-- Scanner -->
+
     <section class="ss-panel mt-0 mb-4">
 
         <h3><?= $isArabic ? 'مسح الباركود' : 'Scanner un produit' ?></h3>
@@ -611,7 +802,11 @@ function h($value): string
             ?>
         </p>
 
-        <button type="button" id="dashboardScanButton" class="ss-scan-btn">
+        <button
+            type="button"
+            id="dashboardScanButton"
+            class="ss-scan-btn"
+        >
             <span>📷</span>
             <?= $isArabic ? 'افتح الكاميرا' : 'Ouvrir la caméra' ?>
         </button>
@@ -621,6 +816,7 @@ function h($value): string
     </section>
 
     <!-- Statistics -->
+
     <section class="ss-card-grid">
 
         <a href="../products/index.php" class="ss-stat-card">
@@ -646,12 +842,31 @@ function h($value): string
             </div>
 
             <div class="ss-stat-hint">
-                <?= $isArabic ? 'عرض تفاصيل المبيعات' : 'Voir les ventes' ?> ←
+                <?= $isArabic ? 'صافي المبيعات بعد الإرجاعات' : 'Ventes nettes après retours' ?> ←
             </div>
 
         </a>
 
-        <a href="low_stock.php" class="ss-stat-card">
+        <a href="sales.php" class="ss-stat-card ss-profit-card">
+
+            <h3>
+                <?= $isArabic ? 'الربح الصافي الإجمالي' : 'Bénéfice net total' ?>
+            </h3>
+
+            <div class="ss-stat-number">
+                <?= number_format($totalProfit, 2, ',', ' ') ?> DH
+            </div>
+
+            <div class="ss-stat-hint">
+                <?= $isArabic
+                    ? 'بعد خصم Sayyar والمرتجعات'
+                    : 'Après Sayyar et retours'
+                ?> ←
+            </div>
+
+        </a>
+
+        <a href="low_stock.php" class="ss-stat-card ss-low-stock-card">
 
             <h3><?= h(t('low_stock')) ?></h3>
 
@@ -660,12 +875,14 @@ function h($value): string
             </div>
 
             <div class="ss-stat-hint">
-                <?= $isArabic ? 'عرض المنتجات ذات المخزون المنخفض' : 'Voir le stock faible' ?> ←
+                <?= $isArabic
+                    ? 'عرض المنتجات ذات المخزون المنخفض'
+                    : 'Voir le stock faible'
+                ?> ←
             </div>
 
         </a>
 
-        <!-- Vente du jour: opens daily sales report -->
         <a
             href="sales.php?mode=daily&amp;date=<?= h($nowLocal->format('Y-m-d')) ?>"
             class="ss-stat-card"
@@ -685,9 +902,32 @@ function h($value): string
 
         </a>
 
+        <a
+            href="sales.php?mode=daily&amp;date=<?= h($nowLocal->format('Y-m-d')) ?>"
+            class="ss-stat-card ss-profit-card"
+        >
+
+            <h3>
+                <?= $isArabic ? 'ربح اليوم' : 'Bénéfice du jour' ?>
+            </h3>
+
+            <div class="ss-stat-number">
+                <?= number_format($todayProfit, 2, ',', ' ') ?> DH
+            </div>
+
+            <div class="ss-stat-hint">
+                <?= $isArabic
+                    ? 'الربح بعد Sayyar والمرتجعات'
+                    : 'Bénéfice après Sayyar et retours'
+                ?> ←
+            </div>
+
+        </a>
+
     </section>
 
     <!-- Seller ranking -->
+
     <section class="ss-panel">
 
         <h3>
@@ -750,6 +990,7 @@ function h($value): string
     </section>
 
     <!-- Export reports -->
+
     <section class="ss-panel">
 
         <h3>
@@ -789,15 +1030,27 @@ function h($value): string
                 📊 Excel
             </a>
 
-            <a class="export-link" href="export_pdf.php?type=stock" style="background:#dc3545">
+            <a
+                class="export-link"
+                href="export_pdf.php?type=stock"
+                style="background:#dc3545"
+            >
                 📦 <?= $isArabic ? 'المخزون PDF' : 'Stock PDF' ?>
             </a>
 
-            <a class="export-link" href="export_pdf.php?type=sales" style="background:#dc3545">
+            <a
+                class="export-link"
+                href="export_pdf.php?type=sales"
+                style="background:#dc3545"
+            >
                 🧾 <?= $isArabic ? 'المبيعات PDF' : 'Ventes PDF' ?>
             </a>
 
-            <a class="export-link" href="export_pdf.php?type=profit" style="background:#dc3545">
+            <a
+                class="export-link"
+                href="export_pdf.php?type=profit"
+                style="background:#dc3545"
+            >
                 💰 <?= $isArabic ? 'الأرباح PDF' : 'Bénéfices PDF' ?>
             </a>
 
@@ -813,6 +1066,7 @@ function h($value): string
     </section>
 
     <!-- Advanced settings -->
+
     <details class="ss-panel ss-danger">
 
         <summary>
@@ -916,6 +1170,7 @@ function h($value): string
 </main>
 
 <!-- Scanner modal -->
+
 <div
     class="modal fade"
     id="dashboardScannerModal"

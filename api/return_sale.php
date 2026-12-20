@@ -126,7 +126,7 @@ foreach ($items as $item) {
         ]);
     }
 
-    if (array_key_exists($detailId, $requestedItems)) {
+    if (isset($requestedItems[$detailId])) {
         respondReturn(422, [
             "success" => false,
             "message" => "Produit répété dans la demande."
@@ -144,7 +144,7 @@ try {
 
     $pdo->beginTransaction();
 
-    // Vérifier l'utilisateur.
+    // VERIFY USER
 
     $userStmt = $pdo->prepare("
         SELECT id
@@ -160,7 +160,7 @@ try {
         throw new RuntimeException("Utilisateur invalide.");
     }
 
-    // Verrouiller la vente.
+    // LOCK SALE
 
     $saleStmt = $pdo->prepare("
         SELECT id, status
@@ -183,12 +183,7 @@ try {
         );
     }
 
-    $validatedItems = [];
-
-    $totalRefund = 0;
-    $totalSayyarReversed = 0;
-
-    // Charger les détails de vente.
+    // PREPARE QUERIES
 
     $detailStmt = $pdo->prepare("
         SELECT
@@ -203,13 +198,25 @@ try {
         FOR UPDATE
     ");
 
-    // Quantités déjà retournées.
-
     $returnedStmt = $pdo->prepare("
         SELECT COALESCE(SUM(quantity), 0)
         FROM return_details
         WHERE sale_detail_id = ?
     ");
+
+    $variantStmt = $pdo->prepare("
+        SELECT id
+        FROM product_variants
+        WHERE id = ?
+        FOR UPDATE
+    ");
+
+    $validatedItems = [];
+
+    $totalRefund = 0;
+    $totalSayyarReversed = 0;
+
+    // VALIDATE EVERY ITEM
 
     foreach ($requestedItems as $detailId => $returnQuantity) {
 
@@ -232,7 +239,21 @@ try {
             );
         }
 
+        $variantId = (int) $detail["variant_id"];
+
+        // Verify and lock variant
+
+        $variantStmt->execute([$variantId]);
+
+        if (!$variantStmt->fetchColumn()) {
+            throw new RuntimeException(
+                "Variante de produit introuvable."
+            );
+        }
+
         $soldQuantity = (int) $detail["sold_quantity"];
+
+        // Already returned quantity
 
         $returnedStmt->execute([$detailId]);
 
@@ -266,14 +287,14 @@ try {
             );
         }
 
-        // Calcul du bénéfice brut par unité.
+        // GROSS PROFIT PER UNIT
 
         $grossProfitPerUnit = round(
             $unitPrice - $unitCost,
             2
         );
 
-        // Même règle Sayyar que api/sales.php.
+        // SAYYAR PER UNIT
 
         if ($grossProfitPerUnit < 0) {
             $sayyarPerUnit = 0;
@@ -282,6 +303,8 @@ try {
         } else {
             $sayyarPerUnit = 10;
         }
+
+        // REFUND
 
         $refundAmount = round(
             $unitPrice * $returnQuantity,
@@ -295,7 +318,7 @@ try {
 
         $validatedItems[] = [
             "sale_detail_id" => (int) $detail["id"],
-            "variant_id" => (int) $detail["variant_id"],
+            "variant_id" => $variantId,
             "quantity" => $returnQuantity,
             "unit_price" => $unitPrice,
             "unit_cost" => $unitCost,
@@ -356,7 +379,7 @@ try {
         WHERE id = ?
     ");
 
-    // STOCK MOVEMENT
+    // RECORD STOCK MOVEMENT
 
     $movementStmt = $pdo->prepare("
         INSERT INTO stock_movements (
@@ -386,11 +409,7 @@ try {
             $item["variant_id"]
         ]);
 
-        if ($stockStmt->rowCount() !== 1) {
-            throw new RuntimeException(
-                "Impossible de restaurer le stock."
-            );
-        }
+        // Record movement
 
         $movementStmt->execute([
             $item["variant_id"],
@@ -400,6 +419,8 @@ try {
             " - Retour #" . $returnId
         ]);
     }
+
+    // COMMIT
 
     $pdo->commit();
 

@@ -1,7 +1,10 @@
 <?php
-
 require_once __DIR__ . "/../config/auth.php";
 requireLogin("../index.php");
+
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
 if (!isset($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
@@ -9,17 +12,16 @@ if (!isset($_SESSION["csrf_token"])) {
 
 $currentUser = getCurrentUser();
 $csrfToken = $_SESSION["csrf_token"];
-
 ?>
 <!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
 <title>Nouvelle vente | SmartStock</title>
 
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
 <style>
 :root {
@@ -30,6 +32,7 @@ $csrfToken = $_SESSION["csrf_token"];
 body {
     background: var(--background);
     font-family: Arial, sans-serif;
+    margin: 0;
 }
 
 .navbar {
@@ -60,11 +63,12 @@ body {
     border-color: #574ee8;
 }
 
-.product-result {
+.product-result,
+.cart-item {
     border: 1px solid #eee;
     border-radius: 10px;
     padding: 13px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
     background: white;
 }
 
@@ -103,16 +107,7 @@ body {
 }
 
 .sale-price-input {
-    max-width: 150px;
-    font-weight: bold;
-}
-
-.cart-item {
-    border: 1px solid #eee;
-    border-radius: 10px;
-    padding: 13px;
-    margin-bottom: 12px;
-    background: #fff;
+    max-width: 160px;
 }
 
 #reader {
@@ -133,6 +128,13 @@ body {
     min-height: 220px;
 }
 
+.scanner-help {
+    background: #f1f0ff;
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 13px;
+}
+
 @media(max-width:768px) {
     .main-card {
         padding: 15px;
@@ -145,22 +147,20 @@ body {
 
 <nav class="navbar px-3 py-3">
     <div class="container-fluid">
-
         <span class="brand">SmartStock</span>
 
         <div>
-            <span class="text-muted me-3">
-                <?= htmlspecialchars($currentUser["full_name"], ENT_QUOTES, "UTF-8") ?>
+            <span class="text-muted me-2">
+                <?= htmlspecialchars($currentUser["full_name"] ?? "", ENT_QUOTES, "UTF-8") ?>
             </span>
-
-            <a href="../admin/index.php" class="btn btn-outline-secondary btn-sm">
-                Dashboard
-            </a>
         </div>
-
     </div>
 </nav>
 
+<?php
+// Sidebar principal du projet
+require_once __DIR__ . "/../includes/sidebar.php";
+?>
 
 <div class="container py-4">
 
@@ -171,15 +171,14 @@ body {
         </p>
     </div>
 
-
     <div class="row g-4">
 
         <!-- RECHERCHE PRODUITS -->
         <div class="col-lg-7">
-
             <div class="main-card">
 
                 <h5 class="fw-bold mb-3">
+                    <i class="fa-solid fa-magnifying-glass me-2"></i>
                     Rechercher un produit
                 </h5>
 
@@ -200,15 +199,7 @@ body {
                         title="Scanner avec la caméra"
                         aria-label="Scanner avec la caméra"
                     >
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="23"
-                            height="23"
-                            fill="currentColor"
-                            viewBox="0 0 16 16"
-                        >
-                            <path d="M10.5 2a1 1 0 0 1 .8.4l.7.9H14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h2l.7-.9a1 1 0 0 1 .8-.4zM8 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7m0 1.2a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6"/>
-                        </svg>
+                        <i class="fa-solid fa-camera"></i>
                     </button>
 
                 </div>
@@ -226,13 +217,12 @@ body {
             </div>
         </div>
 
-
         <!-- PANIER -->
         <div class="col-lg-5">
-
             <div class="main-card">
 
                 <h5 class="fw-bold mb-3">
+                    <i class="fa-solid fa-cart-shopping me-2"></i>
                     Panier de vente
                 </h5>
 
@@ -245,12 +235,10 @@ body {
                 <hr>
 
                 <div class="total-box mb-3">
-
                     <div class="d-flex justify-content-between align-items-center">
                         <span class="fw-semibold">Total à payer</span>
                         <strong id="totalPrice" class="total-price">0.00 DH</strong>
                     </div>
-
                 </div>
 
                 <button
@@ -259,6 +247,7 @@ body {
                     class="btn btn-primary btn-lg w-100"
                     disabled
                 >
+                    <i class="fa-solid fa-check me-2"></i>
                     Confirmer la vente
                 </button>
 
@@ -268,6 +257,7 @@ body {
                     class="btn btn-outline-danger w-100 mt-2"
                     disabled
                 >
+                    <i class="fa-solid fa-trash me-2"></i>
                     Vider le panier
                 </button>
 
@@ -279,17 +269,14 @@ body {
     </div>
 </div>
 
-
 <!-- SCANNER MODAL -->
 <div class="modal fade" id="scannerModal" tabindex="-1" aria-hidden="true">
-
     <div class="modal-dialog modal-dialog-centered modal-lg">
-
         <div class="modal-content">
 
             <div class="modal-header">
-
                 <h5 class="modal-title">
+                    <i class="fa-solid fa-barcode me-2"></i>
                     Scanner un code-barres
                 </h5>
 
@@ -299,15 +286,15 @@ body {
                     data-bs-dismiss="modal"
                     aria-label="Fermer"
                 ></button>
-
             </div>
 
             <div class="modal-body">
 
-                <p class="text-muted small">
-                    Place le code-barres entier devant la caméra,
-                    bien éclairé et net.
-                </p>
+                <div class="scanner-help mb-3">
+                    Place le code entier devant la caméra. Le scanner prend en charge
+                    les formats disponibles dans la bibliothèque, notamment Data Matrix
+                    si cette version du lecteur le supporte.
+                </div>
 
                 <div id="reader"></div>
 
@@ -321,7 +308,6 @@ body {
             </div>
 
             <div class="modal-footer">
-
                 <button
                     type="button"
                     class="btn btn-secondary"
@@ -329,35 +315,29 @@ body {
                 >
                     Fermer
                 </button>
-
             </div>
 
         </div>
     </div>
 </div>
 
-
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
-
 <script>
+"use strict";
 
 const csrfToken = <?= json_encode($csrfToken) ?>;
 
 const searchInput = document.getElementById("searchInput");
 const searchResults = document.getElementById("searchResults");
-
 const cartContainer = document.getElementById("cartContainer");
-
 const totalPrice = document.getElementById("totalPrice");
 
 const confirmSaleButton = document.getElementById("confirmSale");
 const clearCartButton = document.getElementById("clearCart");
 
 const saleMessage = document.getElementById("saleMessage");
-
 const cameraButton = document.getElementById("cameraButton");
 
 const scannerModalElement = document.getElementById("scannerModal");
@@ -365,40 +345,81 @@ const scannerMessage = document.getElementById("scannerMessage");
 
 const scannerModal = new bootstrap.Modal(scannerModalElement);
 
-
-const barcodeFormats = [
-    Html5QrcodeSupportedFormats.EAN_13,
-    Html5QrcodeSupportedFormats.EAN_8,
-    Html5QrcodeSupportedFormats.UPC_A,
-    Html5QrcodeSupportedFormats.UPC_E,
-    Html5QrcodeSupportedFormats.CODE_128,
-    Html5QrcodeSupportedFormats.CODE_39,
-    Html5QrcodeSupportedFormats.CODE_93,
-    Html5QrcodeSupportedFormats.ITF,
-    Html5QrcodeSupportedFormats.CODABAR,
-    Html5QrcodeSupportedFormats.QR_CODE,
-    Html5QrcodeSupportedFormats.DATA_MATRIX
-];
-
-
 let cart = [];
 
 let searchTimeout = null;
 let searchRequestNumber = 0;
 
 let html5QrCode = null;
-
 let scannerRunning = false;
 let scannerStarting = false;
 let barcodeDetected = false;
-
 let saleInProgress = false;
 
 
-function formatPrice(price) {
-    return Number(price).toFixed(2) + " DH";
+/*
+|--------------------------------------------------------------------------
+| FORMATS DE CODES-BARRES
+|--------------------------------------------------------------------------
+| On ajoute uniquement les formats réellement disponibles dans la
+| version de html5-qrcode chargée.
+*/
+
+function getSupportedBarcodeFormats() {
+
+    if (typeof Html5QrcodeSupportedFormats === "undefined") {
+        return [];
+    }
+
+    const formatNames = [
+        "EAN_13",
+        "EAN_8",
+        "UPC_A",
+        "UPC_E",
+        "CODE_128",
+        "CODE_39",
+        "CODE_93",
+        "ITF",
+        "CODABAR",
+        "QR_CODE",
+        "DATA_MATRIX",
+        "AZTEC",
+        "PDF_417"
+    ];
+
+    return formatNames
+        .filter(name =>
+            Object.prototype.hasOwnProperty.call(
+                Html5QrcodeSupportedFormats,
+                name
+            )
+        )
+        .map(name => Html5QrcodeSupportedFormats[name]);
 }
 
+const barcodeFormats = getSupportedBarcodeFormats();
+
+
+/*
+|--------------------------------------------------------------------------
+| UTILITAIRES
+|--------------------------------------------------------------------------
+*/
+
+function roundMoney(value) {
+    return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+function formatPrice(price) {
+
+    const value = Number(price);
+
+    if (!Number.isFinite(value)) {
+        return "0.00 DH";
+    }
+
+    return roundMoney(value).toFixed(2) + " DH";
+}
 
 function showMessage(message, type = "danger") {
 
@@ -410,11 +431,14 @@ function showMessage(message, type = "danger") {
     alertBox.textContent = message;
 
     saleMessage.appendChild(alertBox);
-
 }
 
 
-/* RECHERCHER LES PRODUITS */
+/*
+|--------------------------------------------------------------------------
+| RECHERCHER LES PRODUITS
+|--------------------------------------------------------------------------
+*/
 
 async function searchProducts(query) {
 
@@ -436,7 +460,14 @@ async function searchProducts(query) {
     try {
 
         const response = await fetch(
-            "../api/products.php?q=" + encodeURIComponent(query)
+            "../api/products.php?q=" + encodeURIComponent(query),
+            {
+                method: "GET",
+                headers: {
+                    "Accept": "application/json"
+                },
+                cache: "no-store"
+            }
         );
 
         const data = await response.json();
@@ -457,14 +488,18 @@ async function searchProducts(query) {
             return;
         }
 
-        searchResults.textContent = error.message;
+        searchResults.textContent =
+            error.message || "Une erreur est survenue.";
 
     }
-
 }
 
 
-/* AFFICHER LES PRODUITS */
+/*
+|--------------------------------------------------------------------------
+| AFFICHER LES PRODUITS
+|--------------------------------------------------------------------------
+*/
 
 function displayProducts(products) {
 
@@ -478,22 +513,16 @@ function displayProducts(products) {
         return;
     }
 
-
     products.forEach(product => {
 
         const card = document.createElement("div");
-
         card.className = "product-result";
 
-
         const title = document.createElement("div");
-
         title.className = "fw-bold";
-        title.textContent = product.product_name;
-
+        title.textContent = product.product_name || "Produit sans nom";
 
         const details = document.createElement("div");
-
         details.className = "text-muted small mt-1";
 
         details.textContent =
@@ -501,54 +530,41 @@ function displayProducts(products) {
             " | Couleur: " + (product.color || "-") +
             " | Taille: " + (product.size || "-");
 
-
         const barcode = document.createElement("div");
-
         barcode.className = "stock-label mt-1";
 
         barcode.textContent =
             "Barcode: " + (product.barcode || "-") +
-            " | Stock disponible: " + product.quantity;
-
+            " | Stock disponible: " + (product.quantity ?? 0);
 
         const suggestedPrice = document.createElement("div");
-
         suggestedPrice.className = "price-details mt-2";
 
         suggestedPrice.textContent =
             "Prix de vente suggéré : " +
             formatPrice(product.sale_price);
 
-
         const bottom = document.createElement("div");
-
         bottom.className =
             "d-flex justify-content-between align-items-center mt-3";
 
-
         const stockStatus = document.createElement("small");
 
+        const available = Number(product.quantity);
+
         stockStatus.className =
-            Number(product.quantity) > 0
-                ? "text-success"
-                : "text-danger";
+            available > 0 ? "text-success" : "text-danger";
 
         stockStatus.textContent =
-            Number(product.quantity) > 0
-                ? "Disponible"
-                : "Rupture de stock";
-
+            available > 0 ? "Disponible" : "Rupture de stock";
 
         const button = document.createElement("button");
-
+        button.type = "button";
         button.className = "btn btn-primary btn-sm";
-
         button.textContent = "Ajouter au panier";
-
-        button.disabled = Number(product.quantity) < 1;
+        button.disabled = !Number.isFinite(available) || available < 1;
 
         button.addEventListener("click", () => addToCart(product));
-
 
         bottom.append(stockStatus, button);
 
@@ -563,25 +579,33 @@ function displayProducts(products) {
         searchResults.appendChild(card);
 
     });
-
 }
 
 
-/* AJOUTER AU PANIER */
+/*
+|--------------------------------------------------------------------------
+| AJOUTER AU PANIER
+|--------------------------------------------------------------------------
+*/
 
 function addToCart(product) {
 
     const id = Number(product.variant_id);
+    const available = Number(product.quantity);
 
     if (!Number.isInteger(id) || id <= 0) {
         alert("Identifiant du produit invalide.");
         return;
     }
 
+    if (!Number.isInteger(available) || available < 1) {
+        alert("Ce produit est en rupture de stock.");
+        return;
+    }
+
     const existing = cart.find(
         item => item.variant_id === id
     );
-
 
     if (existing) {
 
@@ -593,11 +617,6 @@ function addToCart(product) {
         existing.quantity++;
 
     } else {
-
-        if (Number(product.quantity) < 1) {
-            alert("Ce produit est en rupture de stock.");
-            return;
-        }
 
         const suggestedPrice = Number(product.sale_price);
 
@@ -615,12 +634,11 @@ function addToCart(product) {
 
             barcode: product.barcode || "",
 
-            // Le prix proposé est modifiable par le vendeur.
             unit_price: Number.isFinite(suggestedPrice)
-                ? suggestedPrice
-                : 0,
+                ? roundMoney(suggestedPrice)
+                : null,
 
-            available: Number(product.quantity),
+            available: available,
 
             quantity: 1
 
@@ -629,70 +647,124 @@ function addToCart(product) {
     }
 
     renderCart();
-
 }
 
 
-/* CHANGER LE PRIX DE VENTE */
+/*
+|--------------------------------------------------------------------------
+| CHANGER LE PRIX DE VENTE
+|--------------------------------------------------------------------------
+*/
 
 function updateItemPrice(index, value) {
 
-    if (!cart[index]) return;
+    if (!cart[index]) {
+        return;
+    }
+
+    // Un champ vide ne doit pas être automatiquement considéré comme 0.
+    if (String(value).trim() === "") {
+        cart[index].unit_price = null;
+        updateCartTotal();
+        updateSubtotal(index);
+        return;
+    }
 
     const price = Number(value);
 
     if (!Number.isFinite(price) || price < 0) {
-        cart[index].unit_price = 0;
+        cart[index].unit_price = null;
     } else {
-        cart[index].unit_price = Math.round(price * 100) / 100;
+        cart[index].unit_price = roundMoney(price);
     }
 
     updateCartTotal();
+    updateSubtotal(index);
+}
+
+function updateSubtotal(index) {
 
     const subtotalElement = document.getElementById(
         "cartSubtotal-" + index
     );
 
-    if (subtotalElement) {
-        subtotalElement.textContent = formatPrice(
-            cart[index].unit_price * cart[index].quantity
-        );
+    if (!subtotalElement || !cart[index]) {
+        return;
     }
 
+    const price = Number(cart[index].unit_price);
+
+    if (!Number.isFinite(price)) {
+        subtotalElement.textContent = "Prix invalide";
+        return;
+    }
+
+    subtotalElement.textContent = formatPrice(
+        price * cart[index].quantity
+    );
 }
 
 
-/* TOTAL DU PANIER */
+/*
+|--------------------------------------------------------------------------
+| TOTAL DU PANIER
+|--------------------------------------------------------------------------
+*/
+
+function calculateCartTotal() {
+
+    let totalInCents = 0;
+
+    for (const item of cart) {
+
+        const price = Number(item.unit_price);
+
+        if (!Number.isFinite(price) || price < 0) {
+            return null;
+        }
+
+        const quantity = Number(item.quantity);
+
+        if (!Number.isInteger(quantity) || quantity < 1) {
+            return null;
+        }
+
+        totalInCents += Math.round(price * 100) * quantity;
+    }
+
+    return totalInCents / 100;
+}
 
 function updateCartTotal() {
 
-    const total = cart.reduce((sum, item) => {
+    const total = calculateCartTotal();
 
-        return sum + (
-            Number(item.unit_price) * Number(item.quantity)
-        );
-
-    }, 0);
-
-    totalPrice.textContent = formatPrice(total);
+    if (total === null) {
+        totalPrice.textContent = "Vérifier les prix";
+    } else {
+        totalPrice.textContent = formatPrice(total);
+    }
 
     confirmSaleButton.disabled =
         cart.length === 0 ||
         saleInProgress ||
-        cart.some(item =>
-            !Number.isFinite(Number(item.unit_price)) ||
-            Number(item.unit_price) < 0
-        );
+        total === null;
 
+    clearCartButton.disabled =
+        cart.length === 0 ||
+        saleInProgress;
 }
 
 
-/* AFFICHER LE PANIER */
+/*
+|--------------------------------------------------------------------------
+| AFFICHER LE PANIER
+|--------------------------------------------------------------------------
+*/
 
 function renderCart() {
 
     cartContainer.innerHTML = "";
-
 
     if (!cart.length) {
 
@@ -707,49 +779,29 @@ function renderCart() {
         return;
     }
 
-
     cart.forEach((item, index) => {
 
-        const subtotal =
-            Number(item.unit_price) * Number(item.quantity);
-
-
         const card = document.createElement("div");
-
         card.className = "cart-item";
 
-
         const title = document.createElement("div");
-
         title.className = "fw-bold";
         title.textContent = item.product_name;
 
-
         const details = document.createElement("div");
-
         details.className = "small text-muted";
 
         details.textContent =
             "Couleur: " + (item.color || "-") +
             " | Taille: " + (item.size || "-");
 
-
         const barcode = document.createElement("div");
-
         barcode.className = "small text-muted";
-
-        barcode.textContent =
-            "Barcode: " + (item.barcode || "-");
-
-
-        // Prix de vente modifiable
+        barcode.textContent = "Barcode: " + (item.barcode || "-");
 
         const priceLabel = document.createElement("label");
-
         priceLabel.className = "form-label fw-semibold mt-3";
-
         priceLabel.textContent = "Prix de vente par unité (DH)";
-
 
         const priceInput = document.createElement("input");
 
@@ -757,36 +809,31 @@ function renderCart() {
         priceInput.className = "form-control sale-price-input";
         priceInput.min = "0";
         priceInput.step = "0.01";
-        priceInput.value = Number(item.unit_price).toFixed(2);
+        priceInput.placeholder = "Prix";
         priceInput.required = true;
+
+        priceInput.value =
+            item.unit_price === null
+                ? ""
+                : Number(item.unit_price).toFixed(2);
 
         priceInput.addEventListener("input", () => {
             updateItemPrice(index, priceInput.value);
         });
 
-
         const priceHelp = document.createElement("small");
-
         priceHelp.className = "text-muted d-block mt-1";
-
         priceHelp.textContent =
             "Tu peux modifier le prix selon le prix réellement convenu avec le client.";
 
-
         const controls = document.createElement("div");
-
         controls.className =
             "d-flex justify-content-between align-items-center mt-3";
 
-
         const quantityBox = document.createElement("div");
-
-        quantityBox.className =
-            "d-flex align-items-center gap-2";
-
+        quantityBox.className = "d-flex align-items-center gap-2";
 
         const minus = document.createElement("button");
-
         minus.type = "button";
         minus.className = "btn btn-outline-secondary btn-sm";
         minus.textContent = "-";
@@ -800,17 +847,12 @@ function renderCart() {
             }
 
             renderCart();
-
         });
 
-
         const quantity = document.createElement("strong");
-
         quantity.textContent = item.quantity;
 
-
         const plus = document.createElement("button");
-
         plus.type = "button";
         plus.className = "btn btn-outline-secondary btn-sm";
         plus.textContent = "+";
@@ -818,39 +860,25 @@ function renderCart() {
         plus.addEventListener("click", () => {
 
             if (item.quantity < item.available) {
-
                 item.quantity++;
-
                 renderCart();
-
             } else {
-
                 alert("Stock insuffisant.");
-
             }
 
         });
 
-
         quantityBox.append(minus, quantity, plus);
 
-
         const subtotalBox = document.createElement("div");
-
         subtotalBox.className = "text-end";
 
-
         const subtotalLabel = document.createElement("small");
-
         subtotalLabel.className = "text-muted d-block";
         subtotalLabel.textContent = "Sous-total";
 
-
         const subtotalText = document.createElement("strong");
-
         subtotalText.id = "cartSubtotal-" + index;
-        subtotalText.textContent = formatPrice(subtotal);
-
 
         subtotalBox.append(subtotalLabel, subtotalText);
 
@@ -868,109 +896,119 @@ function renderCart() {
 
         cartContainer.appendChild(card);
 
+        updateSubtotal(index);
     });
 
-
-    clearCartButton.disabled = false;
-
     updateCartTotal();
-
 }
 
 
-/* OUVRIR LE SCANNER */
+/*
+|--------------------------------------------------------------------------
+| OUVRIR LE SCANNER
+|--------------------------------------------------------------------------
+*/
 
 cameraButton.addEventListener("click", async () => {
 
-    if (scannerRunning || scannerStarting) return;
-
-    scannerModal.show();
-
-    scannerMessage.textContent =
-        "Préparation de la caméra...";
-
-
-    if (typeof Html5Qrcode === "undefined") {
-
-        scannerMessage.textContent =
-            "Impossible de charger le scanner. Vérifie ta connexion Internet.";
-
+    if (scannerRunning || scannerStarting) {
         return;
     }
 
+    if (typeof Html5Qrcode === "undefined") {
 
-    scannerStarting = true;
+        alert("Impossible de charger le scanner. Vérifie ta connexion Internet.");
+        return;
+    }
+
+    if (!barcodeFormats.length) {
+
+        alert("Aucun format de code-barres compatible n'a été trouvé.");
+        return;
+    }
+
+    scannerModal.show();
+
+    scannerMessage.textContent = "Préparation de la caméra...";
 
     barcodeDetected = false;
-
+    scannerStarting = true;
 
     try {
 
         html5QrCode = new Html5Qrcode("reader", {
-
             formatsToSupport: barcodeFormats,
-
             verbose: false
-
         });
 
-
         const cameras = await Html5Qrcode.getCameras();
-
 
         if (!cameras || cameras.length === 0) {
             throw new Error("Aucune caméra détectée.");
         }
 
-
         const selectedCamera =
-
             cameras.find(camera =>
                 /back|rear|environment|arrière|dos/i.test(camera.label)
             ) || cameras[cameras.length - 1];
 
-
         scannerMessage.textContent =
-            "Caméra activée. Place le code-barres entier dans l'image.";
-
+            "Caméra activée. Place le code devant la caméra.";
 
         await html5QrCode.start(
 
             selectedCamera.id,
 
             {
-                fps: 15,
+                fps: 10,
+                qrbox: function(viewfinderWidth, viewfinderHeight) {
+
+                    const width = Math.min(
+                        viewfinderWidth * 0.85,
+                        450
+                    );
+
+                    const height = Math.min(
+                        viewfinderHeight * 0.65,
+                        250
+                    );
+
+                    return {
+                        width: Math.floor(width),
+                        height: Math.floor(height)
+                    };
+                },
                 disableFlip: false
             },
 
-            async (decodedText) => {
+            async decodedText => {
 
-                if (barcodeDetected) return;
+                if (barcodeDetected) {
+                    return;
+                }
 
                 barcodeDetected = true;
 
                 scannerMessage.textContent =
                     "Code détecté : " + decodedText;
 
+                searchInput.value = decodedText;
 
                 await stopScanner();
 
                 scannerModal.hide();
 
-
-                searchInput.value = decodedText;
-
                 await searchProducts(decodedText);
 
             },
 
-            () => {}
+            () => {
+                // Les erreurs de lecture pendant le scan sont normales.
+            }
 
         );
 
-
         scannerRunning = true;
-
 
     } catch (error) {
 
@@ -984,61 +1022,62 @@ cameraButton.addEventListener("click", async () => {
     } finally {
 
         scannerStarting = false;
-
     }
 
 });
 
 
-/* ARRÊTER LA CAMÉRA */
+/*
+|--------------------------------------------------------------------------
+| ARRÊTER LA CAMÉRA
+|--------------------------------------------------------------------------
+*/
 
 async function stopScanner() {
 
-    if (html5QrCode) {
+    if (!html5QrCode) {
+        scannerRunning = false;
+        scannerStarting = false;
+        return;
+    }
 
-        try {
+    try {
 
-            if (scannerRunning) {
-                await html5QrCode.stop();
-            }
-
-        } catch (error) {
-
-            console.warn(error);
-
+        if (scannerRunning) {
+            await html5QrCode.stop();
         }
 
+    } catch (error) {
 
-        try {
-
-            await html5QrCode.clear();
-
-        } catch (error) {
-
-            console.warn(error);
-
-        }
+        console.warn("Erreur arrêt caméra :", error);
 
     }
 
+    try {
+
+        await html5QrCode.clear();
+
+    } catch (error) {
+
+        console.warn("Erreur nettoyage scanner :", error);
+
+    }
 
     html5QrCode = null;
-
     scannerRunning = false;
-
     scannerStarting = false;
-
 }
 
-
-scannerModalElement.addEventListener("hidden.bs.modal", () => {
-
-    stopScanner();
-
+scannerModalElement.addEventListener("hidden.bs.modal", async () => {
+    await stopScanner();
 });
 
 
-/* RECHERCHE AUTOMATIQUE */
+/*
+|--------------------------------------------------------------------------
+| RECHERCHE AUTOMATIQUE
+|--------------------------------------------------------------------------
+*/
 
 searchInput.addEventListener("input", () => {
 
@@ -1046,15 +1085,18 @@ searchInput.addEventListener("input", () => {
 
     const query = searchInput.value.trim();
 
-    searchTimeout = setTimeout(
-        () => searchProducts(query),
-        300
-    );
+    searchTimeout = setTimeout(() => {
+        searchProducts(query);
+    }, 300);
 
 });
 
 
-/* RECHERCHE AVEC ENTER */
+/*
+|--------------------------------------------------------------------------
+| RECHERCHE AVEC ENTER
+|--------------------------------------------------------------------------
+*/
 
 searchInput.addEventListener("keydown", event => {
 
@@ -1065,64 +1107,88 @@ searchInput.addEventListener("keydown", event => {
         clearTimeout(searchTimeout);
 
         searchProducts(searchInput.value.trim());
-
     }
 
 });
 
 
-/* VIDER LE PANIER */
+/*
+|--------------------------------------------------------------------------
+| VIDER LE PANIER
+|--------------------------------------------------------------------------
+*/
 
 clearCartButton.addEventListener("click", () => {
 
-    if (!cart.length) return;
+    if (!cart.length || saleInProgress) {
+        return;
+    }
 
-    if (!confirm("Vider le panier ?")) return;
+    if (!confirm("Vider le panier ?")) {
+        return;
+    }
 
     cart = [];
 
     renderCart();
 
     saleMessage.innerHTML = "";
-
 });
 
 
-/* CONFIRMER LA VENTE */
+/*
+|--------------------------------------------------------------------------
+| CONFIRMER LA VENTE
+|--------------------------------------------------------------------------
+*/
 
 confirmSaleButton.addEventListener("click", async () => {
 
-    if (!cart.length || saleInProgress) return;
+    if (!cart.length || saleInProgress) {
+        return;
+    }
 
+    const total = calculateCartTotal();
 
-    // Vérifier les prix avant l'envoi
+    if (total === null) {
+
+        alert("Vérifie le prix de vente de chaque produit.");
+        return;
+    }
 
     for (const item of cart) {
 
         if (
+            !Number.isInteger(Number(item.variant_id)) ||
+            Number(item.variant_id) <= 0 ||
+            !Number.isInteger(Number(item.quantity)) ||
+            Number(item.quantity) < 1 ||
             !Number.isFinite(Number(item.unit_price)) ||
             Number(item.unit_price) < 0
         ) {
 
-            alert("Vérifie le prix de vente de chaque produit.");
-
+            alert("Vérifie les informations des produits dans le panier.");
             return;
         }
 
+        if (item.quantity > item.available) {
+
+            alert("La quantité demandée dépasse le stock disponible.");
+            return;
+        }
     }
 
-
-    if (!confirm("Confirmer cette vente ?")) return;
-
+    if (!confirm("Confirmer cette vente ?")) {
+        return;
+    }
 
     saleInProgress = true;
 
     confirmSaleButton.disabled = true;
     clearCartButton.disabled = true;
 
-    saleMessage.textContent =
-        "Enregistrement en cours...";
-
+    saleMessage.innerHTML =
+        '<div class="alert alert-info">Enregistrement en cours...</div>';
 
     try {
 
@@ -1131,7 +1197,8 @@ confirmSaleButton.addEventListener("click", async () => {
             method: "POST",
 
             headers: {
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
+                "Accept": "application/json"
             },
 
             body: JSON.stringify({
@@ -1144,7 +1211,7 @@ confirmSaleButton.addEventListener("click", async () => {
 
                     quantity: item.quantity,
 
-                    unit_price: Number(item.unit_price)
+                    unit_price: roundMoney(item.unit_price)
 
                 }))
 
@@ -1152,60 +1219,61 @@ confirmSaleButton.addEventListener("click", async () => {
 
         });
 
-
         const data = await response.json();
-
 
         if (!response.ok || !data.success) {
 
             throw new Error(
-                data.message || "Erreur lors de la vente."
+                data.message || "Erreur lors de l'enregistrement de la vente."
             );
-
         }
 
+        const saleId = data.sale_id ?? "-";
+
+        // Le total affiché après validation vient du serveur.
+        const serverTotal = Number(data.total);
 
         cart = [];
 
         renderCart();
 
-
         showMessage(
-            "Vente #" + data.sale_id +
+            "Vente #" + saleId +
             " enregistrée avec succès. Total : " +
-            formatPrice(data.total),
+            formatPrice(serverTotal),
             "success"
         );
-
 
         searchResults.innerHTML =
             '<div class="alert alert-success">' +
             'Vente enregistrée. Tu peux commencer une nouvelle vente.' +
             '</div>';
 
-
         searchInput.value = "";
-
         searchInput.focus();
-
 
     } catch (error) {
 
-        showMessage(error.message, "danger");
+        showMessage(
+            error.message || "Une erreur est survenue.",
+            "danger"
+        );
 
     } finally {
 
         saleInProgress = false;
 
-        confirmSaleButton.disabled = cart.length === 0;
-        clearCartButton.disabled = cart.length === 0;
-
+        updateCartTotal();
     }
 
 });
 
 
-/* BARCODE ARRIVANT DEPUIS LE DASHBOARD */
+/*
+|--------------------------------------------------------------------------
+| BARCODE ARRIVANT DEPUIS LE DASHBOARD
+|--------------------------------------------------------------------------
+*/
 
 window.addEventListener("DOMContentLoaded", () => {
 
@@ -1213,20 +1281,17 @@ window.addEventListener("DOMContentLoaded", () => {
 
     const barcode = params.get("barcode");
 
-
     if (barcode) {
 
         searchInput.value = barcode;
 
         searchProducts(barcode);
 
-
         window.history.replaceState(
             {},
             document.title,
             window.location.pathname
         );
-
     }
 
 });

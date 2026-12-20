@@ -5,21 +5,17 @@ require_once __DIR__ . "/../includes/languages.php";
 
 requireLogin("../index.php");
 
-// =====================================
-// إعداد اللغة والاتجاه
-// =====================================
-
 $isArabic = ($lang === "ar");
 $direction = $isArabic ? "rtl" : "ltr";
 
 // =====================================
-// الترجمات
+// TRANSLATIONS
 // =====================================
 
 $text = [
     "fr" => [
         "title" => "Stock faible",
-        "subtitle" => "Consultez les variantes dont le stock atteint ou dépasse le seuil minimum.",
+        "subtitle" => "Consultez les variantes dont le stock atteint ou passe sous le seuil minimum.",
         "back" => "Retour au tableau de bord",
         "search" => "Recherche",
         "search_placeholder" => "Nom, marque, code-barres ou SKU...",
@@ -91,7 +87,7 @@ $text = [
 $tr = $text[$lang] ?? $text["fr"];
 
 // =====================================
-// حماية النصوص
+// ESCAPE
 // =====================================
 
 function escapeLowStock($value): string
@@ -104,18 +100,14 @@ function escapeLowStock($value): string
 }
 
 // =====================================
-// قراءة الفلاتر بطريقة آمنة
+// FILTERS
 // =====================================
 
 function lowStockGetString(string $key): string
 {
     $value = $_GET[$key] ?? "";
 
-    if (!is_string($value)) {
-        return "";
-    }
-
-    return trim($value);
+    return is_string($value) ? trim($value) : "";
 }
 
 $search = lowStockGetString("search");
@@ -134,7 +126,7 @@ if (!in_array($statusFilter, ["low", "out"], true)) {
 }
 
 // =====================================
-// اختيارات الفلاتر
+// FILTER OPTIONS
 // =====================================
 
 $categories = $pdo->query(
@@ -146,8 +138,7 @@ $categories = $pdo->query(
 $brands = $pdo->query(
     "SELECT DISTINCT p.brand
      FROM products p
-     INNER JOIN product_variants pv
-        ON pv.product_id = p.id
+     INNER JOIN product_variants pv ON pv.product_id = p.id
      WHERE p.active = 1
        AND pv.active = 1
        AND p.brand IS NOT NULL
@@ -159,8 +150,7 @@ $brands = $pdo->query(
 $colors = $pdo->query(
     "SELECT DISTINCT pv.color
      FROM product_variants pv
-     INNER JOIN products p
-        ON p.id = pv.product_id
+     INNER JOIN products p ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.quantity <= pv.min_stock
@@ -172,8 +162,7 @@ $colors = $pdo->query(
 $sizes = $pdo->query(
     "SELECT DISTINCT pv.size
      FROM product_variants pv
-     INNER JOIN products p
-        ON p.id = pv.product_id
+     INNER JOIN products p ON p.id = pv.product_id
      WHERE pv.active = 1
        AND p.active = 1
        AND pv.quantity <= pv.min_stock
@@ -183,7 +172,7 @@ $sizes = $pdo->query(
 )->fetchAll(PDO::FETCH_COLUMN);
 
 // =====================================
-// شروط البحث
+// SQL CONDITIONS
 // =====================================
 
 $where = [
@@ -195,7 +184,6 @@ $where = [
 $params = [];
 
 if ($search !== "") {
-
     $where[] = "(
         p.name LIKE :search_name
         OR p.brand LIKE :search_brand
@@ -242,35 +230,31 @@ if ($statusFilter === "out") {
 $whereSQL = implode(" AND ", $where);
 
 // =====================================
-// الإحصائيات
+// STATISTICS
 // =====================================
 
 $countQuery = $pdo->prepare(
     "SELECT COUNT(*)
      FROM product_variants pv
-     INNER JOIN products p
-        ON p.id = pv.product_id
+     INNER JOIN products p ON p.id = pv.product_id
      WHERE $whereSQL"
 );
 
 $countQuery->execute($params);
-
 $totalVariants = (int) $countQuery->fetchColumn();
 
 $quantityQuery = $pdo->prepare(
     "SELECT COALESCE(SUM(pv.quantity), 0)
      FROM product_variants pv
-     INNER JOIN products p
-        ON p.id = pv.product_id
+     INNER JOIN products p ON p.id = pv.product_id
      WHERE $whereSQL"
 );
 
 $quantityQuery->execute($params);
-
 $totalQuantity = (int) $quantityQuery->fetchColumn();
 
 // =====================================
-// جلب تفاصيل المنتجات
+// PRODUCTS
 // =====================================
 
 $productsQuery = $pdo->prepare(
@@ -279,7 +263,6 @@ $productsQuery = $pdo->prepare(
         p.name AS product_name,
         p.brand,
         c.name AS category_name,
-
         pv.id AS variant_id,
         pv.barcode,
         pv.sku,
@@ -291,11 +274,8 @@ $productsQuery = $pdo->prepare(
 
      FROM product_variants pv
 
-     INNER JOIN products p
-        ON p.id = pv.product_id
-
-     LEFT JOIN categories c
-        ON c.id = p.category_id
+     INNER JOIN products p ON p.id = pv.product_id
+     LEFT JOIN categories c ON c.id = p.category_id
 
      WHERE $whereSQL
 
@@ -306,7 +286,6 @@ $productsQuery = $pdo->prepare(
 );
 
 $productsQuery->execute($params);
-
 $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
 ?>
@@ -317,12 +296,9 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 <head>
 
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>
-        SmartStock | <?= escapeLowStock($tr["title"]) ?>
-    </title>
+    <title>SmartStock | <?= escapeLowStock($tr["title"]) ?></title>
 
     <link rel="stylesheet" href="../assets/css/style.css">
 
@@ -333,14 +309,84 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
     <style>
 
-        body {
-            background: #f8f9fa;
+        :root {
+            --ss-sidebar-width: 258px;
+            --ss-sidebar-bg: #ffffff;
+            --ss-sidebar-muted: #88849b;
+            --ss-sidebar-accent: #6c63ff;
         }
 
+        body {
+            background: #f8f9fc;
+        }
+
+        /* SIDEBAR WHITE THEME */
+
+        .ss-sidebar {
+            background: #ffffff !important;
+            color: #34324a !important;
+            border-inline-end: 1px solid #eeeef5;
+            box-shadow: 3px 0 18px rgba(30, 25, 70, .05) !important;
+        }
+
+        .ss-sidebar-brand {
+            color: #302d46 !important;
+            border-bottom: 1px solid #eeeef5 !important;
+        }
+
+        .ss-sidebar-brand small {
+            color: #9995aa !important;
+        }
+
+        .ss-sidebar-label {
+            color: #9995aa !important;
+        }
+
+        .ss-sidebar-link {
+            color: #555269 !important;
+        }
+
+        .ss-sidebar-link:hover {
+            background: #f1f0ff !important;
+            color: #6c63ff !important;
+        }
+
+        .ss-sidebar-link.active {
+            background: #6c63ff !important;
+            color: #ffffff !important;
+            box-shadow: 0 5px 14px rgba(108, 99, 255, .22) !important;
+        }
+
+        .ss-sidebar-bottom {
+            border-top: 1px solid #eeeef5 !important;
+        }
+
+        .ss-sidebar-bottom .ss-sidebar-link.logout {
+            color: #dc3545 !important;
+        }
+
+        .ss-sidebar-bottom .ss-sidebar-link.logout:hover {
+            background: #fff0f0 !important;
+            color: #dc3545 !important;
+        }
+
+        .ss-sidebar-toggle {
+            background: #ffffff !important;
+            color: #6c63ff !important;
+            border: 1px solid #eeeef5 !important;
+        }
+
+        .ss-with-sidebar {
+            margin-inline-start: 258px;
+            min-height: 100vh;
+        }
+
+        /* PAGE */
+
         .page-container {
-            max-width: 1350px;
-            margin: 40px auto;
-            padding: 20px;
+            max-width: 1450px;
+            margin: 0 auto;
+            padding: 35px 25px;
         }
 
         .page-header {
@@ -356,6 +402,7 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             font-size: 27px;
             font-weight: bold;
             margin-bottom: 8px;
+            color: #302d46;
         }
 
         .subtitle {
@@ -370,12 +417,16 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             color: white;
             border-radius: 9px;
             text-decoration: none;
+            transition: .2s;
         }
 
         .back-button:hover {
             background: #574ee8;
             color: white;
+            transform: translateY(-2px);
         }
+
+        /* STATISTICS */
 
         .summary-grid {
             display: grid;
@@ -389,6 +440,7 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             padding: 22px;
             border-radius: 14px;
             box-shadow: 0 3px 15px rgba(0,0,0,.05);
+            border: 1px solid #f0eff8;
         }
 
         .summary-card h3 {
@@ -403,12 +455,15 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             font-weight: bold;
         }
 
+        /* FILTERS AND TABLE */
+
         .filter-card,
         .table-card {
             background: white;
             padding: 22px;
             border-radius: 14px;
             box-shadow: 0 3px 15px rgba(0,0,0,.05);
+            border: 1px solid #f0eff8;
             margin-bottom: 25px;
         }
 
@@ -417,6 +472,7 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             font-size: 18px;
             font-weight: bold;
             margin-bottom: 18px;
+            color: #302d46;
         }
 
         .filter-form {
@@ -443,6 +499,13 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             background: white;
         }
 
+        .filter-field input:focus,
+        .filter-field select:focus {
+            outline: none;
+            border-color: #6c63ff;
+            box-shadow: 0 0 0 3px rgba(108,99,255,.10);
+        }
+
         .filter-actions {
             display: flex;
             gap: 10px;
@@ -458,6 +521,7 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             text-decoration: none;
             text-align: center;
             cursor: pointer;
+            transition: .2s;
         }
 
         .filter-button {
@@ -479,6 +543,8 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             background: #ddd;
             color: #333;
         }
+
+        /* TABLE */
 
         .table-responsive {
             overflow-x: auto;
@@ -565,12 +631,21 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             white-space: nowrap;
         }
 
+        /* RESPONSIVE */
+
         @media(max-width: 900px) {
+
+            .ss-with-sidebar {
+                margin-inline-start: 0;
+            }
 
             .filter-form {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }
 
+            .page-container {
+                padding-top: 75px;
+            }
         }
 
         @media(max-width: 550px) {
@@ -580,8 +655,7 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
             }
 
             .page-container {
-                margin: 15px auto;
-                padding: 12px;
+                padding: 75px 12px 15px;
             }
 
             .page-header h1 {
@@ -597,7 +671,6 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
                 display: grid;
                 grid-template-columns: 1fr 1fr;
             }
-
         }
 
     </style>
@@ -606,414 +679,347 @@ $products = $productsQuery->fetchAll(PDO::FETCH_ASSOC);
 
 <body>
 
-<div class="page-container">
+<?php require_once __DIR__ . "/../includes/sidebar.php"; ?>
 
-    <!-- HEADER -->
+<div class="ss-with-sidebar">
 
-    <header class="page-header">
+    <div class="page-container">
 
-        <div>
+        <!-- HEADER -->
 
-            <h1>
-                ⚠️ <?= escapeLowStock($tr["title"]) ?>
-            </h1>
+        <header class="page-header">
 
-            <p class="subtitle">
-                <?= escapeLowStock($tr["subtitle"]) ?>
-            </p>
+            <div>
+                <h1>
+                    ⚠️ <?= escapeLowStock($tr["title"]) ?>
+                </h1>
 
-        </div>
+                <p class="subtitle">
+                    <?= escapeLowStock($tr["subtitle"]) ?>
+                </p>
+            </div>
 
-        <a href="index.php" class="back-button">
-            ← <?= escapeLowStock($tr["back"]) ?>
-        </a>
+            <a href="index.php" class="back-button">
+                ← <?= escapeLowStock($tr["back"]) ?>
+            </a>
 
-    </header>
+        </header>
 
-    <!-- STATISTICS -->
+        <!-- STATISTICS -->
 
-    <div class="summary-grid">
+        <div class="summary-grid">
 
-        <div class="summary-card">
+            <div class="summary-card">
+                <h3>
+                    <?= escapeLowStock($tr["total_variants"]) ?>
+                </h3>
 
-            <h3>
-                <?= escapeLowStock($tr["total_variants"]) ?>
-            </h3>
+                <div class="number">
+                    <?= $totalVariants ?>
+                </div>
+            </div>
 
-            <div class="number">
-                <?= $totalVariants ?>
+            <div class="summary-card">
+                <h3>
+                    <?= escapeLowStock($tr["total_quantity"]) ?>
+                </h3>
+
+                <div class="number">
+                    <?= $totalQuantity ?>
+                </div>
             </div>
 
         </div>
 
-        <div class="summary-card">
+        <!-- FILTERS -->
 
-            <h3>
-                <?= escapeLowStock($tr["total_quantity"]) ?>
-            </h3>
+        <div class="filter-card">
 
-            <div class="number">
-                <?= $totalQuantity ?>
+            <div class="filter-title">
+                🔎 <?= escapeLowStock($tr["filter"]) ?>
             </div>
 
-        </div>
+            <form method="GET" class="filter-form">
 
-    </div>
+                <div class="filter-field">
+                    <label for="search">
+                        <?= escapeLowStock($tr["search"]) ?>
+                    </label>
 
-    <!-- FILTERS -->
-
-    <div class="filter-card">
-
-        <div class="filter-title">
-            🔎 <?= escapeLowStock($tr["filter"]) ?>
-        </div>
-
-        <form method="GET" class="filter-form">
-
-            <div class="filter-field">
-
-                <label for="search">
-                    <?= escapeLowStock($tr["search"]) ?>
-                </label>
-
-                <input
-                    type="text"
-                    name="search"
-                    id="search"
-                    maxlength="150"
-                    placeholder="<?= escapeLowStock($tr["search_placeholder"]) ?>"
-                    value="<?= escapeLowStock($search) ?>"
-                >
-
-            </div>
-
-            <div class="filter-field">
-
-                <label for="category">
-                    <?= escapeLowStock($tr["category"]) ?>
-                </label>
-
-                <select name="category" id="category">
-
-                    <option value="">
-                        <?= escapeLowStock($tr["all_categories"]) ?>
-                    </option>
-
-                    <?php foreach ($categories as $category): ?>
-
-                        <option
-                            value="<?= (int) $category["id"] ?>"
-                            <?= $categoryFilter === (string) $category["id"] ? "selected" : "" ?>
-                        >
-                            <?= escapeLowStock($category["name"]) ?>
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-            </div>
-
-            <div class="filter-field">
-
-                <label for="brand">
-                    <?= escapeLowStock($tr["brand"]) ?>
-                </label>
-
-                <select name="brand" id="brand">
-
-                    <option value="">
-                        <?= escapeLowStock($tr["all_brands"]) ?>
-                    </option>
-
-                    <?php foreach ($brands as $brand): ?>
-
-                        <option
-                            value="<?= escapeLowStock($brand) ?>"
-                            <?= $brandFilter === $brand ? "selected" : "" ?>
-                        >
-                            <?= escapeLowStock($brand) ?>
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-            </div>
-
-            <div class="filter-field">
-
-                <label for="color">
-                    <?= escapeLowStock($tr["color"]) ?>
-                </label>
-
-                <select name="color" id="color">
-
-                    <option value="">
-                        <?= escapeLowStock($tr["all_colors"]) ?>
-                    </option>
-
-                    <?php foreach ($colors as $color): ?>
-
-                        <option
-                            value="<?= escapeLowStock($color) ?>"
-                            <?= $colorFilter === $color ? "selected" : "" ?>
-                        >
-                            <?= escapeLowStock($color) ?>
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-            </div>
-
-            <div class="filter-field">
-
-                <label for="size">
-                    <?= escapeLowStock($tr["size"]) ?>
-                </label>
-
-                <select name="size" id="size">
-
-                    <option value="">
-                        <?= escapeLowStock($tr["all_sizes"]) ?>
-                    </option>
-
-                    <?php foreach ($sizes as $size): ?>
-
-                        <option
-                            value="<?= escapeLowStock($size) ?>"
-                            <?= $sizeFilter === $size ? "selected" : "" ?>
-                        >
-                            <?= escapeLowStock($size) ?>
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-            </div>
-
-            <div class="filter-field">
-
-                <label for="status">
-                    <?= escapeLowStock($tr["status"]) ?>
-                </label>
-
-                <select name="status" id="status">
-
-                    <option value="">
-                        <?= escapeLowStock($tr["all_status"]) ?>
-                    </option>
-
-                    <option
-                        value="low"
-                        <?= $statusFilter === "low" ? "selected" : "" ?>
+                    <input
+                        type="text"
+                        name="search"
+                        id="search"
+                        maxlength="150"
+                        placeholder="<?= escapeLowStock($tr["search_placeholder"]) ?>"
+                        value="<?= escapeLowStock($search) ?>"
                     >
-                        <?= escapeLowStock($tr["low"]) ?>
-                    </option>
-
-                    <option
-                        value="out"
-                        <?= $statusFilter === "out" ? "selected" : "" ?>
-                    >
-                        <?= escapeLowStock($tr["out"]) ?>
-                    </option>
-
-                </select>
-
-            </div>
-
-            <div class="filter-actions">
-
-                <button type="submit" class="filter-button">
-                    🔎 <?= escapeLowStock($tr["filter"]) ?>
-                </button>
-
-                <a href="low_stock.php" class="reset-button">
-                    <?= escapeLowStock($tr["reset"]) ?>
-                </a>
-
-            </div>
-
-        </form>
-
-    </div>
-
-    <!-- TABLE -->
-
-    <div class="table-card">
-
-        <div class="table-title">
-
-            <?= escapeLowStock($tr["title"]) ?>
-
-            (<?= $totalVariants ?>)
-
-        </div>
-
-        <?php if (empty($products)): ?>
-
-            <div class="empty-state">
-
-                <div style="font-size:42px;">
-                    📦
                 </div>
 
-                <p>
-                    <?= escapeLowStock($tr["no_products"]) ?>
-                </p>
+                <div class="filter-field">
+                    <label for="category">
+                        <?= escapeLowStock($tr["category"]) ?>
+                    </label>
 
-            </div>
+                    <select name="category" id="category">
+                        <option value="">
+                            <?= escapeLowStock($tr["all_categories"]) ?>
+                        </option>
 
-        <?php else: ?>
-
-            <div class="table-responsive">
-
-                <table class="products-table">
-
-                    <thead>
-
-                        <tr>
-
-                            <th><?= escapeLowStock($tr["product"]) ?></th>
-                            <th><?= escapeLowStock($tr["category"]) ?></th>
-                            <th><?= escapeLowStock($tr["brand"]) ?></th>
-                            <th><?= escapeLowStock($tr["barcode"]) ?></th>
-                            <th><?= escapeLowStock($tr["sku"]) ?></th>
-                            <th><?= escapeLowStock($tr["color"]) ?></th>
-                            <th><?= escapeLowStock($tr["size"]) ?></th>
-                            <th><?= escapeLowStock($tr["quantity"]) ?></th>
-                            <th><?= escapeLowStock($tr["minimum"]) ?></th>
-                            <th><?= escapeLowStock($tr["status"]) ?></th>
-                            <th><?= escapeLowStock($tr["sale_price"]) ?></th>
-
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        <?php foreach ($products as $product): ?>
-
-                            <?php
-
-                            $quantity = (int) $product["quantity"];
-                            $minimum = (int) $product["min_stock"];
-
-                            $isOut = ($quantity === 0);
-
-                            ?>
-
-                            <tr>
-
-                                <td>
-
-                                    <div class="product-name">
-                                        <?= escapeLowStock($product["product_name"]) ?>
-                                    </div>
-
-                                </td>
-
-                                <td>
-
-                                    <?php if (!empty($product["category_name"])): ?>
-
-                                        <span class="category-badge">
-                                            <?= escapeLowStock($product["category_name"]) ?>
-                                        </span>
-
-                                    <?php else: ?>
-
-                                        <?= escapeLowStock($tr["unknown"]) ?>
-
-                                    <?php endif; ?>
-
-                                </td>
-
-                                <td>
-                                    <?= escapeLowStock($product["brand"] ?: $tr["unknown"]) ?>
-                                </td>
-
-                                <td>
-                                    <?= escapeLowStock($product["barcode"] ?: "—") ?>
-                                </td>
-
-                                <td>
-                                    <?= escapeLowStock($product["sku"] ?: "—") ?>
-                                </td>
-
-                                <td>
-                                    <?= escapeLowStock($product["color"] ?: "—") ?>
-                                </td>
-
-                                <td>
-                                    <?= escapeLowStock($product["size"] ?: "—") ?>
-                                </td>
-
-                                <td>
-
-                                    <span class="quantity-badge <?= $isOut ? "quantity-zero" : "" ?>">
-                                        <?= $quantity ?>
-                                    </span>
-
-                                </td>
-
-                                <td>
-                                    <?= $minimum ?>
-                                </td>
-
-                                <td>
-
-                                    <?php if ($isOut): ?>
-
-                                        <span class="status-badge status-out">
-                                            <?= escapeLowStock($tr["out_badge"]) ?>
-                                        </span>
-
-                                    <?php else: ?>
-
-                                        <span class="status-badge">
-                                            <?= escapeLowStock($tr["low_badge"]) ?>
-                                        </span>
-
-                                    <?php endif; ?>
-
-                                </td>
-
-                                <td class="price">
-
-                                    <?php if ($product["sale_price"] !== null): ?>
-
-                                        <?= number_format(
-                                            (float) $product["sale_price"],
-                                            2,
-                                            ",",
-                                            " "
-                                        ) ?>
-
-                                        <?= escapeLowStock($tr["dh"]) ?>
-
-                                    <?php else: ?>
-
-                                        —
-
-                                    <?php endif; ?>
-
-                                </td>
-
-                            </tr>
-
+                        <?php foreach ($categories as $category): ?>
+                            <option
+                                value="<?= (int) $category["id"] ?>"
+                                <?= $categoryFilter === (string) $category["id"] ? "selected" : "" ?>
+                            >
+                                <?= escapeLowStock($category["name"]) ?>
+                            </option>
                         <?php endforeach; ?>
+                    </select>
+                </div>
 
-                    </tbody>
+                <div class="filter-field">
+                    <label for="brand">
+                        <?= escapeLowStock($tr["brand"]) ?>
+                    </label>
 
-                </table>
+                    <select name="brand" id="brand">
+                        <option value="">
+                            <?= escapeLowStock($tr["all_brands"]) ?>
+                        </option>
 
+                        <?php foreach ($brands as $brand): ?>
+                            <option
+                                value="<?= escapeLowStock($brand) ?>"
+                                <?= $brandFilter === $brand ? "selected" : "" ?>
+                            >
+                                <?= escapeLowStock($brand) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="filter-field">
+                    <label for="color">
+                        <?= escapeLowStock($tr["color"]) ?>
+                    </label>
+
+                    <select name="color" id="color">
+                        <option value="">
+                            <?= escapeLowStock($tr["all_colors"]) ?>
+                        </option>
+
+                        <?php foreach ($colors as $color): ?>
+                            <option
+                                value="<?= escapeLowStock($color) ?>"
+                                <?= $colorFilter === $color ? "selected" : "" ?>
+                            >
+                                <?= escapeLowStock($color) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="filter-field">
+                    <label for="size">
+                        <?= escapeLowStock($tr["size"]) ?>
+                    </label>
+
+                    <select name="size" id="size">
+                        <option value="">
+                            <?= escapeLowStock($tr["all_sizes"]) ?>
+                        </option>
+
+                        <?php foreach ($sizes as $size): ?>
+                            <option
+                                value="<?= escapeLowStock($size) ?>"
+                                <?= $sizeFilter === $size ? "selected" : "" ?>
+                            >
+                                <?= escapeLowStock($size) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="filter-field">
+                    <label for="status">
+                        <?= escapeLowStock($tr["status"]) ?>
+                    </label>
+
+                    <select name="status" id="status">
+                        <option value="">
+                            <?= escapeLowStock($tr["all_status"]) ?>
+                        </option>
+
+                        <option
+                            value="low"
+                            <?= $statusFilter === "low" ? "selected" : "" ?>
+                        >
+                            <?= escapeLowStock($tr["low"]) ?>
+                        </option>
+
+                        <option
+                            value="out"
+                            <?= $statusFilter === "out" ? "selected" : "" ?>
+                        >
+                            <?= escapeLowStock($tr["out"]) ?>
+                        </option>
+                    </select>
+                </div>
+
+                <div class="filter-actions">
+
+                    <button type="submit" class="filter-button">
+                        🔎 <?= escapeLowStock($tr["filter"]) ?>
+                    </button>
+
+                    <a href="low_stock.php" class="reset-button">
+                        <?= escapeLowStock($tr["reset"]) ?>
+                    </a>
+
+                </div>
+
+            </form>
+
+        </div>
+
+        <!-- TABLE -->
+
+        <div class="table-card">
+
+            <div class="table-title">
+                <?= escapeLowStock($tr["title"]) ?>
+                (<?= $totalVariants ?>)
             </div>
 
-        <?php endif; ?>
+            <?php if (empty($products)): ?>
+
+                <div class="empty-state">
+                    <div style="font-size:42px;">📦</div>
+
+                    <p>
+                        <?= escapeLowStock($tr["no_products"]) ?>
+                    </p>
+                </div>
+
+            <?php else: ?>
+
+                <div class="table-responsive">
+
+                    <table class="products-table">
+
+                        <thead>
+                            <tr>
+                                <th><?= escapeLowStock($tr["product"]) ?></th>
+                                <th><?= escapeLowStock($tr["category"]) ?></th>
+                                <th><?= escapeLowStock($tr["brand"]) ?></th>
+                                <th><?= escapeLowStock($tr["barcode"]) ?></th>
+                                <th><?= escapeLowStock($tr["sku"]) ?></th>
+                                <th><?= escapeLowStock($tr["color"]) ?></th>
+                                <th><?= escapeLowStock($tr["size"]) ?></th>
+                                <th><?= escapeLowStock($tr["quantity"]) ?></th>
+                                <th><?= escapeLowStock($tr["minimum"]) ?></th>
+                                <th><?= escapeLowStock($tr["status"]) ?></th>
+                                <th><?= escapeLowStock($tr["sale_price"]) ?></th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+
+                            <?php foreach ($products as $product): ?>
+
+                                <?php
+                                    $quantity = (int) $product["quantity"];
+                                    $minimum = (int) $product["min_stock"];
+                                    $isOut = ($quantity === 0);
+                                ?>
+
+                                <tr>
+
+                                    <td>
+                                        <div class="product-name">
+                                            <?= escapeLowStock($product["product_name"]) ?>
+                                        </div>
+                                    </td>
+
+                                    <td>
+                                        <?php if (!empty($product["category_name"])): ?>
+                                            <span class="category-badge">
+                                                <?= escapeLowStock($product["category_name"]) ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <?= escapeLowStock($tr["unknown"]) ?>
+                                        <?php endif; ?>
+                                    </td>
+
+                                    <td>
+                                        <?= escapeLowStock($product["brand"] ?: $tr["unknown"]) ?>
+                                    </td>
+
+                                    <td>
+                                        <?= escapeLowStock($product["barcode"] ?: "—") ?>
+                                    </td>
+
+                                    <td>
+                                        <?= escapeLowStock($product["sku"] ?: "—") ?>
+                                    </td>
+
+                                    <td>
+                                        <?= escapeLowStock($product["color"] ?: "—") ?>
+                                    </td>
+
+                                    <td>
+                                        <?= escapeLowStock($product["size"] ?: "—") ?>
+                                    </td>
+
+                                    <td>
+                                        <span class="quantity-badge <?= $isOut ? "quantity-zero" : "" ?>">
+                                            <?= $quantity ?>
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <?= $minimum ?>
+                                    </td>
+
+                                    <td>
+                                        <?php if ($isOut): ?>
+                                            <span class="status-badge status-out">
+                                                <?= escapeLowStock($tr["out_badge"]) ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <span class="status-badge">
+                                                <?= escapeLowStock($tr["low_badge"]) ?>
+                                            </span>
+                                        <?php endif; ?>
+                                    </td>
+
+                                    <td class="price">
+                                        <?php if ($product["sale_price"] !== null): ?>
+                                            <?= number_format(
+                                                (float) $product["sale_price"],
+                                                2,
+                                                ",",
+                                                " "
+                                            ) ?>
+                                            <?= escapeLowStock($tr["dh"]) ?>
+                                        <?php else: ?>
+                                            —
+                                        <?php endif; ?>
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            <?php endif; ?>
+
+        </div>
 
     </div>
 

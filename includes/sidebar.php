@@ -1,7 +1,7 @@
 <?php
 /**
  * SmartStock shared sidebar
- * Include this file from pages inside /admin/.
+ * Include from pages inside /admin/.
  * Requires: $lang ("ar" or "fr").
  */
 
@@ -11,6 +11,7 @@ $sidebarCurrent = basename($_SERVER["PHP_SELF"] ?? "index.php");
 
 $sidebarItems = [
     ["file" => "index.php", "icon" => "⌂", "ar" => "لوحة التحكم", "fr" => "Dashboard"],
+    ["file" => "low_stock.php", "icon" => "⚠", "ar" => "المخزون المنخفض", "fr" => "Stock faible"],
     ["file" => "../products/index.php", "icon" => "▦", "ar" => "المنتجات", "fr" => "Produits"],
     ["file" => "../categories/index.php", "icon" => "▤", "ar" => "الفئات", "fr" => "Catégories"],
     ["file" => "../products/create.php", "icon" => "+", "ar" => "إضافة منتج", "fr" => "Ajouter un produit"],
@@ -25,9 +26,11 @@ $sidebarItems = [
 <style>
 :root {
     --ss-sidebar-width: 258px;
-    --ss-sidebar-bg: #17172b;
-    --ss-sidebar-muted: #a9a9c2;
+    --ss-sidebar-bg: #ffffff;
+    --ss-sidebar-muted: #9692a8;
     --ss-sidebar-accent: #6c63ff;
+    --ss-sidebar-hover: #f1f0ff;
+    --ss-sidebar-text: #555269;
 }
 
 .ss-sidebar {
@@ -39,9 +42,10 @@ $sidebarItems = [
     display: flex;
     flex-direction: column;
     padding: 22px 15px;
-    color: #fff;
-    background: var(--ss-sidebar-bg);
-    box-shadow: 4px 0 22px rgba(20, 20, 45, .12);
+    color: var(--ss-sidebar-text);
+    background: #ffffff;
+    border-inline-end: 1px solid #eeeef5;
+    box-shadow: 4px 0 22px rgba(20, 20, 45, .05);
     overflow-y: auto;
     transition: transform .25s ease;
 }
@@ -53,8 +57,8 @@ $sidebarItems = [
     gap: 11px;
     padding: 4px 10px 24px;
     margin-bottom: 17px;
-    border-bottom: 1px solid rgba(255,255,255,.10);
-    color: #fff;
+    border-bottom: 1px solid #eeeef5;
+    color: #302d46;
     text-decoration: none;
 }
 
@@ -65,6 +69,7 @@ $sidebarItems = [
     height: 42px;
     border-radius: 13px;
     background: var(--ss-sidebar-accent);
+    color: #ffffff;
     font-size: 23px;
     font-weight: 800;
 }
@@ -108,12 +113,11 @@ $sidebarItems = [
     min-height: 45px;
     padding: 10px 12px;
     border-radius: 10px;
-    color: #d9d9e8;
+    color: var(--ss-sidebar-text);
     text-decoration: none;
     font-size: 13px;
     font-weight: 600;
     overflow: hidden;
-
     transition:
         background .25s ease,
         color .25s ease,
@@ -121,23 +125,27 @@ $sidebarItems = [
         box-shadow .25s ease;
 }
 
-/* حركة الرابط عند المرور */
+/* HOVER MAUVE */
 .ss-sidebar-link:hover {
-    background: rgba(255, 255, 255, .09);
-    color: #fff;
+    background: var(--ss-sidebar-hover);
+    color: var(--ss-sidebar-accent);
     transform: translateX(4px);
 }
 
-/* الحركة في اللغة العربية */
 [dir="rtl"] .ss-sidebar-link:hover {
     transform: translateX(-4px);
 }
 
-/* الرابط النشط */
+/* ACTIVE LINK */
 .ss-sidebar-link.active {
     background: var(--ss-sidebar-accent);
-    color: #fff;
-    box-shadow: 0 5px 14px rgba(108, 99, 255, .25);
+    color: #ffffff;
+    box-shadow: 0 5px 14px rgba(108, 99, 255, .22);
+}
+
+.ss-sidebar-link.active:hover {
+    background: #5b52ed;
+    color: #ffffff;
 }
 
 /* ICON */
@@ -151,13 +159,8 @@ $sidebarItems = [
     transition: transform .25s ease;
 }
 
-/* تكبير الأيقونة قليلاً */
 .ss-sidebar-link:hover .ss-sidebar-icon {
     transform: scale(1.12);
-}
-
-.ss-sidebar-link.active .ss-sidebar-icon {
-    transform: scale(1.05);
 }
 
 /* BOTTOM LINKS */
@@ -168,20 +171,25 @@ $sidebarItems = [
 
 .ss-sidebar-bottom {
     padding-top: 15px;
-    border-top: 1px solid rgba(255,255,255,.10);
+    border-top: 1px solid #eeeef5;
 }
 
 .ss-sidebar-bottom .ss-sidebar-link {
-    color: #c7c7d8;
+    color: var(--ss-sidebar-text);
+}
+
+.ss-sidebar-bottom .ss-sidebar-link:hover {
+    background: var(--ss-sidebar-hover);
+    color: var(--ss-sidebar-accent);
 }
 
 .ss-sidebar-bottom .ss-sidebar-link.logout {
-    color: #ff9b9b;
+    color: #dc3545;
 }
 
 .ss-sidebar-bottom .ss-sidebar-link.logout:hover {
-    background: rgba(220, 53, 69, .14);
-    color: #ff9b9b;
+    background: #fff0f0;
+    color: #dc3545;
 }
 
 /* PAGE CONTENT */
@@ -202,17 +210,17 @@ $sidebarItems = [
     z-index: 1090;
     width: 43px;
     height: 43px;
-    border: 0;
+    border: 1px solid #eeeef5;
     border-radius: 11px;
-    background: var(--ss-sidebar-bg);
-    color: #fff;
+    background: #ffffff;
+    color: var(--ss-sidebar-accent);
     font-size: 22px;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0,0,0,.15);
+    box-shadow: 0 4px 14px rgba(0,0,0,.08);
 }
 
 [dir="rtl"] .ss-sidebar {
-    box-shadow: -4px 0 22px rgba(20,20,45,.12);
+    box-shadow: -4px 0 22px rgba(20,20,45,.05);
 }
 
 /* RESPONSIVE */
@@ -234,7 +242,7 @@ $sidebarItems = [
         position: fixed;
         inset: 0;
         z-index: 1095;
-        background: rgba(0,0,0,.42);
+        background: rgba(0,0,0,.35);
     }
 
     .ss-sidebar-toggle {
@@ -246,7 +254,7 @@ $sidebarItems = [
     }
 }
 
-/* تقليل الحركة لمن يفضل ذلك */
+/* REDUCED MOTION */
 @media (prefers-reduced-motion: reduce) {
     .ss-sidebar,
     .ss-sidebar-link,
@@ -273,27 +281,32 @@ $sidebarItems = [
     id="ssSidebar"
     aria-label="<?= $sidebarIsArabic ? 'القائمة الجانبية' : 'Navigation principale' ?>"
 >
+
     <!-- BRAND -->
     <a class="ss-sidebar-brand" href="index.php">
+
         <span class="ss-sidebar-logo">S</span>
 
         <span>
             <strong>SmartStock</strong>
+
             <small>
                 <?= $sidebarIsArabic
                     ? 'إدارة المخزون والمبيعات'
                     : 'Gestion du stock et des ventes' ?>
             </small>
         </span>
+
     </a>
 
-    <!-- NAVIGATION LABEL -->
+    <!-- LABEL -->
     <div class="ss-sidebar-label">
         <?= $sidebarIsArabic ? 'القائمة الرئيسية' : 'Navigation' ?>
     </div>
 
-    <!-- NAVIGATION LINKS -->
+    <!-- LINKS -->
     <nav class="ss-sidebar-nav">
+
         <?php foreach ($sidebarItems as $item): ?>
 
             <?php
@@ -309,6 +322,7 @@ $sidebarItems = [
                 href="<?= htmlspecialchars($item['file'], ENT_QUOTES, 'UTF-8') ?>"
                 <?= $isActive ? 'aria-current="page"' : '' ?>
             >
+
                 <span class="ss-sidebar-icon" aria-hidden="true">
                     <?= htmlspecialchars($item['icon'], ENT_QUOTES, 'UTF-8') ?>
                 </span>
@@ -316,9 +330,11 @@ $sidebarItems = [
                 <span>
                     <?= htmlspecialchars($item[$sidebarLang], ENT_QUOTES, 'UTF-8') ?>
                 </span>
+
             </a>
 
         <?php endforeach; ?>
+
     </nav>
 
     <div class="ss-sidebar-spacer"></div>
@@ -327,6 +343,7 @@ $sidebarItems = [
     <div class="ss-sidebar-bottom">
 
         <a class="ss-sidebar-link" href="../change_password.php">
+
             <span class="ss-sidebar-icon" aria-hidden="true">⚙</span>
 
             <span>
@@ -334,9 +351,11 @@ $sidebarItems = [
                     ? 'تغيير كلمة المرور'
                     : 'Changer le mot de passe' ?>
             </span>
+
         </a>
 
         <a class="ss-sidebar-link logout" href="../logout.php">
+
             <span class="ss-sidebar-icon" aria-hidden="true">⇥</span>
 
             <span>
@@ -344,13 +363,16 @@ $sidebarItems = [
                     ? 'تسجيل الخروج'
                     : 'Déconnexion' ?>
             </span>
+
         </a>
 
     </div>
+
 </aside>
 
 <script>
 (function () {
+
     const sidebar = document.getElementById('ssSidebar');
     const toggle = document.getElementById('ssSidebarToggle');
     const overlay = document.getElementById('ssSidebarOverlay');
@@ -364,6 +386,7 @@ $sidebarItems = [
     }
 
     toggle.addEventListener('click', function () {
+
         const willOpen = !sidebar.classList.contains('open');
 
         sidebar.classList.toggle('open', willOpen);
@@ -373,6 +396,7 @@ $sidebarItems = [
             'aria-expanded',
             willOpen ? 'true' : 'false'
         );
+
     });
 
     overlay.addEventListener('click', closeSidebar);
@@ -383,13 +407,17 @@ $sidebarItems = [
         }
     });
 
-    // إغلاق القائمة بعد اختيار صفحة في الهاتف
     sidebar.querySelectorAll('.ss-sidebar-link').forEach(function (link) {
+
         link.addEventListener('click', function () {
+
             if (window.innerWidth <= 900) {
                 closeSidebar();
             }
+
         });
+
     });
+
 })();
 </script>

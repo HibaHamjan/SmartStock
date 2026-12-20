@@ -9,9 +9,19 @@ requireLogin("../index.php");
 
 date_default_timezone_set("UTC");
 
+/*
+|--------------------------------------------------------------------------
+| Fonctions générales
+|--------------------------------------------------------------------------
+*/
+
 function exportEscape($value): string
 {
-    return htmlspecialchars((string)($value ?? ""), ENT_QUOTES, "UTF-8");
+    return htmlspecialchars(
+        (string)($value ?? ""),
+        ENT_QUOTES,
+        "UTF-8"
+    );
 }
 
 function exportIsArabic(): bool
@@ -31,9 +41,19 @@ function exportValidDate(string $date): bool
         return false;
     }
 
-    [$year, $month, $day] = array_map("intval", explode("-", $date));
+    [$year, $month, $day] = array_map(
+        "intval",
+        explode("-", $date)
+    );
+
     return checkdate($month, $day, $year);
 }
+
+/*
+|--------------------------------------------------------------------------
+| Filtres de dates
+|--------------------------------------------------------------------------
+*/
 
 function exportGetDateFilters(): array
 {
@@ -61,8 +81,8 @@ function exportGetDateFilters(): array
 }
 
 /**
- * Dates saisies selon le calendrier marocain,
- * converties en UTC pour comparer avec created_at.
+ * Les dates saisies sont selon le calendrier marocain.
+ * Elles sont converties en UTC pour comparer created_at.
  */
 function exportDateWhere(
     string $alias,
@@ -70,32 +90,52 @@ function exportDateWhere(
     string $to,
     array &$params
 ): string {
+
+    if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $alias)) {
+        throw new InvalidArgumentException("Alias SQL invalide.");
+    }
+
     $where = "";
+
     $moroccoTimezone = new DateTimeZone("Africa/Casablanca");
     $utcTimezone = new DateTimeZone("UTC");
 
     if ($from !== "") {
+
         $start = new DateTimeImmutable(
             $from . " 00:00:00",
             $moroccoTimezone
         );
 
         $where .= " AND {$alias}.created_at >= ?";
-        $params[] = $start->setTimezone($utcTimezone)->format("Y-m-d H:i:s");
+
+        $params[] = $start
+            ->setTimezone($utcTimezone)
+            ->format("Y-m-d H:i:s");
     }
 
     if ($to !== "") {
+
         $end = (new DateTimeImmutable(
             $to . " 00:00:00",
             $moroccoTimezone
         ))->modify("+1 day");
 
         $where .= " AND {$alias}.created_at < ?";
-        $params[] = $end->setTimezone($utcTimezone)->format("Y-m-d H:i:s");
+
+        $params[] = $end
+            ->setTimezone($utcTimezone)
+            ->format("Y-m-d H:i:s");
     }
 
     return $where;
 }
+
+/*
+|--------------------------------------------------------------------------
+| Stock
+|--------------------------------------------------------------------------
+*/
 
 function exportGetStockRows(): array
 {
@@ -114,34 +154,58 @@ function exportGetStockRows(): array
             pv.min_stock,
             pv.sale_price,
             pv.purchase_price
+
         FROM products p
-        LEFT JOIN categories c ON c.id = p.category_id
+
+        LEFT JOIN categories c
+            ON c.id = p.category_id
+
         LEFT JOIN product_variants pv
             ON pv.product_id = p.id
             AND pv.active = 1
+
         WHERE p.active = 1
-        ORDER BY p.name ASC, pv.id ASC
+
+        ORDER BY
+            p.name ASC,
+            pv.id ASC
     ";
 
     return $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/**
- * Ventes terminées avec quantités retournées et montants remboursés.
- */
+/*
+|--------------------------------------------------------------------------
+| Ventes après retours
+|--------------------------------------------------------------------------
+| Les ventes annulées sont exclues.
+| Les quantités retournées sont déduites.
+| Le montant remboursé est déduit du montant original.
+|--------------------------------------------------------------------------
+*/
+
 function exportGetSalesRows(string $from, string $to): array
 {
     global $pdo;
 
     $params = [];
-    $dateWhere = exportDateWhere("s", $from, $to, $params);
+
+    $dateWhere = exportDateWhere(
+        "s",
+        $from,
+        $to,
+        $params
+    );
 
     $sql = "
         SELECT
             s.id AS sale_id,
             s.created_at,
             u.full_name AS seller_name,
+
             p.name AS product_name,
+            p.brand,
+
             pv.barcode,
             pv.sku,
             pv.color,
@@ -149,7 +213,10 @@ function exportGetSalesRows(string $from, string $to): array
 
             sd.quantity AS sold_quantity,
 
-            COALESCE(ret.returned_quantity, 0) AS returned_quantity,
+            COALESCE(
+                ret.returned_quantity,
+                0
+            ) AS returned_quantity,
 
             GREATEST(
                 sd.quantity - COALESCE(ret.returned_quantity, 0),
@@ -160,7 +227,10 @@ function exportGetSalesRows(string $from, string $to): array
 
             sd.subtotal AS original_subtotal,
 
-            COALESCE(ret.refund_amount, 0) AS refund_amount,
+            COALESCE(
+                ret.refund_amount,
+                0
+            ) AS refund_amount,
 
             GREATEST(
                 sd.subtotal - COALESCE(ret.refund_amount, 0),
@@ -186,14 +256,21 @@ function exportGetSalesRows(string $from, string $to): array
                 rd.sale_detail_id,
                 SUM(rd.quantity) AS returned_quantity,
                 SUM(rd.subtotal) AS refund_amount
+
             FROM return_details rd
+
             GROUP BY rd.sale_detail_id
-        ) ret ON ret.sale_detail_id = sd.id
+        ) ret
+            ON ret.sale_detail_id = sd.id
 
         WHERE s.status = 'completed'
+
         {$dateWhere}
 
-        ORDER BY s.created_at DESC, s.id DESC, sd.id ASC
+        ORDER BY
+            s.created_at DESC,
+            s.id DESC,
+            sd.id ASC
     ";
 
     $stmt = $pdo->prepare($sql);
@@ -202,23 +279,67 @@ function exportGetSalesRows(string $from, string $to): array
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/**
- * Bénéfice net après retours et Sayyar.
- * Les lignes entièrement retournées ne génèrent aucun bénéfice.
- */
+/*
+|--------------------------------------------------------------------------
+| Calcul du bénéfice net après retours et Sayyar
+|--------------------------------------------------------------------------
+|
+| Marge unitaire = prix de vente - prix d'achat
+|
+| Marge négative : Sayyar = 0 DH
+| Marge de 0 à moins de 100 DH : Sayyar = 10 DH
+| Marge de 100 DH ou plus : Sayyar = 20 DH
+|
+| Sayyar est calculé par unité restante.
+|
+| Bénéfice net =
+| (marge unitaire - Sayyar unitaire) × quantité restante
+|--------------------------------------------------------------------------
+*/
+
 function exportGetProfitRows(string $from, string $to): array
 {
     global $pdo;
 
     $params = [];
-    $dateWhere = exportDateWhere("s", $from, $to, $params);
+
+    $dateWhere = exportDateWhere(
+        "s",
+        $from,
+        $to,
+        $params
+    );
+
+    $remainingQuantitySql = "
+        GREATEST(
+            sd.quantity - COALESCE(ret.returned_quantity, 0),
+            0
+        )
+    ";
+
+    $marginSql = "
+        (
+            sd.unit_price - COALESCE(sd.unit_cost, 0)
+        )
+    ";
+
+    $sayyarPerUnitSql = "
+        CASE
+            WHEN {$marginSql} < 0 THEN 0
+            WHEN {$marginSql} >= 100 THEN 20
+            ELSE 10
+        END
+    ";
 
     $sql = "
         SELECT
             s.id AS sale_id,
             s.created_at,
             u.full_name AS seller_name,
+
             p.name AS product_name,
+            p.brand,
+
             pv.barcode,
             pv.sku,
             pv.color,
@@ -226,82 +347,32 @@ function exportGetProfitRows(string $from, string $to): array
 
             sd.quantity AS sold_quantity,
 
-            COALESCE(ret.returned_quantity, 0) AS returned_quantity,
-
-            GREATEST(
-                sd.quantity - COALESCE(ret.returned_quantity, 0),
+            COALESCE(
+                ret.returned_quantity,
                 0
-            ) AS remaining_quantity,
+            ) AS returned_quantity,
+
+            {$remainingQuantitySql} AS remaining_quantity,
 
             sd.unit_price,
             sd.unit_cost,
 
             (
-                (sd.unit_price - sd.unit_cost)
-                * GREATEST(
-                    sd.quantity - COALESCE(ret.returned_quantity, 0),
-                    0
-                )
+                {$marginSql}
+                * {$remainingQuantitySql}
             ) AS gross_profit,
 
-            CASE
-                WHEN GREATEST(
-                    sd.quantity - COALESCE(ret.returned_quantity, 0),
-                    0
-                ) <= 0 THEN 0
-
-                WHEN (
-                    (sd.unit_price - sd.unit_cost)
-                    * GREATEST(
-                        sd.quantity - COALESCE(ret.returned_quantity, 0),
-                        0
-                    )
-                ) < 0 THEN 0
-
-                WHEN (
-                    (sd.unit_price - sd.unit_cost)
-                    * GREATEST(
-                        sd.quantity - COALESCE(ret.returned_quantity, 0),
-                        0
-                    )
-                ) < 100 THEN 10
-
-                ELSE 20
-            END AS sayyar,
+            (
+                {$sayyarPerUnitSql}
+                * {$remainingQuantitySql}
+            ) AS sayyar,
 
             (
                 (
-                    (sd.unit_price - sd.unit_cost)
-                    * GREATEST(
-                        sd.quantity - COALESCE(ret.returned_quantity, 0),
-                        0
-                    )
+                    {$marginSql}
+                    - {$sayyarPerUnitSql}
                 )
-                -
-                CASE
-                    WHEN GREATEST(
-                        sd.quantity - COALESCE(ret.returned_quantity, 0),
-                        0
-                    ) <= 0 THEN 0
-
-                    WHEN (
-                        (sd.unit_price - sd.unit_cost)
-                        * GREATEST(
-                            sd.quantity - COALESCE(ret.returned_quantity, 0),
-                            0
-                        )
-                    ) < 0 THEN 0
-
-                    WHEN (
-                        (sd.unit_price - sd.unit_cost)
-                        * GREATEST(
-                            sd.quantity - COALESCE(ret.returned_quantity, 0),
-                            0
-                        )
-                    ) < 100 THEN 10
-
-                    ELSE 20
-                END
+                * {$remainingQuantitySql}
             ) AS net_profit
 
         FROM sales s
@@ -322,17 +393,25 @@ function exportGetProfitRows(string $from, string $to): array
             SELECT
                 rd.sale_detail_id,
                 SUM(rd.quantity) AS returned_quantity
+
             FROM return_details rd
+
             GROUP BY rd.sale_detail_id
-        ) ret ON ret.sale_detail_id = sd.id
+        ) ret
+            ON ret.sale_detail_id = sd.id
 
         WHERE s.status = 'completed'
+
           AND sd.unit_cost IS NOT NULL
-          AND sd.quantity > COALESCE(ret.returned_quantity, 0)
+
+          AND {$remainingQuantitySql} > 0
 
         {$dateWhere}
 
-        ORDER BY s.created_at DESC, s.id DESC, sd.id ASC
+        ORDER BY
+            s.created_at DESC,
+            s.id DESC,
+            sd.id ASC
     ";
 
     $stmt = $pdo->prepare($sql);
@@ -341,10 +420,19 @@ function exportGetProfitRows(string $from, string $to): array
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
+/*
+|--------------------------------------------------------------------------
+| Libellé de période
+|--------------------------------------------------------------------------
+*/
+
 function exportDateLabel(string $from, string $to): string
 {
     if ($from === "" && $to === "") {
-        return exportText("Toutes les dates", "جميع التواريخ");
+        return exportText(
+            "Toutes les dates",
+            "جميع التواريخ"
+        );
     }
 
     return ($from !== "" ? $from : "…")

@@ -52,13 +52,14 @@ function excelPrepareSheet(
         ],
         "alignment" => [
             "horizontal" => Alignment::HORIZONTAL_CENTER,
-            "vertical" => Alignment::VERTICAL_CENTER
+            "vertical" => Alignment::VERTICAL_CENTER,
+            "wrapText" => true
         ]
     ]);
 
     $sheet->freezePane("A2");
     $sheet->setAutoFilter("A1:{$lastColumn}1");
-    $sheet->getRowDimension(1)->setRowHeight(30);
+    $sheet->getRowDimension(1)->setRowHeight(35);
 }
 
 function excelWriteRows($sheet, array $rows, bool $ar): void
@@ -92,7 +93,7 @@ function excelWriteRows($sheet, array $rows, bool $ar): void
         $sheet->getHighestColumn()
     );
 
-    for ($i = 1; $i <= max(1, $lastColumnIndex); $i++) {
+    for ($i = 1; $i <= $lastColumnIndex; $i++) {
         $columnLetter = Coordinate::stringFromColumnIndex($i);
         $sheet->getColumnDimension($columnLetter)->setAutoSize(true);
     }
@@ -109,6 +110,33 @@ function excelWriteRows($sheet, array $rows, bool $ar): void
             ->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_RIGHT);
     }
+
+    // منع الأعمدة من أن تصبح عريضة جداً
+    for ($i = 1; $i <= $lastColumnIndex; $i++) {
+        $letter = Coordinate::stringFromColumnIndex($i);
+        $currentWidth = $sheet->getColumnDimension($letter)->getWidth();
+
+        if ($currentWidth > 35) {
+            $sheet->getColumnDimension($letter)->setWidth(35);
+        }
+    }
+}
+
+function excelFormatColumns($sheet, array $moneyColumns = [], array $integerColumns = []): void
+{
+    $lastRow = max(2, $sheet->getHighestRow());
+
+    foreach ($moneyColumns as $column) {
+        $sheet->getStyle("{$column}2:{$column}{$lastRow}")
+            ->getNumberFormat()
+            ->setFormatCode('#,##0.00');
+    }
+
+    foreach ($integerColumns as $column) {
+        $sheet->getStyle("{$column}2:{$column}{$lastRow}")
+            ->getNumberFormat()
+            ->setFormatCode('#,##0');
+    }
 }
 
 // =====================================
@@ -117,104 +145,46 @@ function excelWriteRows($sheet, array $rows, bool $ar): void
 
 $headersStock = $ar
     ? [
-        "المنتج",
-        "الفئة",
-        "الماركة",
-        "الباركود",
-        "SKU",
-        "اللون",
-        "المقاس",
-        "الكمية",
-        "حد التنبيه",
-        "ثمن البيع (DH)",
-        "ثمن الشراء (DH)"
+        "المنتج", "الفئة", "الماركة", "الباركود", "SKU",
+        "اللون", "المقاس", "الكمية", "حد التنبيه",
+        "ثمن البيع (DH)", "ثمن الشراء (DH)"
     ]
     : [
-        "Produit",
-        "Catégorie",
-        "Marque",
-        "Code-barres",
-        "SKU",
-        "Couleur",
-        "Taille",
-        "Quantité",
-        "Seuil minimum",
-        "Prix vente (DH)",
-        "Prix achat (DH)"
+        "Produit", "Catégorie", "Marque", "Code-barres", "SKU",
+        "Couleur", "Taille", "Quantité", "Seuil minimum",
+        "Prix vente (DH)", "Prix achat (DH)"
     ];
 
 $headersSales = $ar
     ? [
-        "رقم البيع",
-        "التاريخ",
-        "البائع",
-        "المنتج",
-        "الباركود",
-        "SKU",
-        "اللون",
-        "المقاس",
-        "الكمية المباعة",
-        "الكمية المرتجعة",
-        "الكمية المتبقية",
-        "ثمن الوحدة (DH)",
-        "المجموع الأصلي (DH)",
-        "المبلغ المسترجع (DH)",
-        "المجموع الصافي (DH)"
+        "رقم البيع", "التاريخ", "البائع", "المنتج",
+        "الباركود", "SKU", "اللون", "المقاس",
+        "الكمية المباعة", "الكمية المرتجعة", "الكمية المتبقية",
+        "ثمن الوحدة (DH)", "المجموع الأصلي (DH)",
+        "المبلغ المسترجع (DH)", "المجموع الصافي (DH)"
     ]
     : [
-        "N° vente",
-        "Date",
-        "Vendeur",
-        "Produit",
-        "Code-barres",
-        "SKU",
-        "Couleur",
-        "Taille",
-        "Qté vendue",
-        "Qté retournée",
-        "Qté restante",
-        "Prix unitaire (DH)",
-        "Total original (DH)",
-        "Montant remboursé (DH)",
-        "Total net (DH)"
+        "N° vente", "Date", "Vendeur", "Produit",
+        "Code-barres", "SKU", "Couleur", "Taille",
+        "Qté vendue", "Qté retournée", "Qté restante",
+        "Prix unitaire (DH)", "Total original (DH)",
+        "Montant remboursé (DH)", "Total net (DH)"
     ];
 
 $headersProfit = $ar
     ? [
-        "رقم البيع",
-        "التاريخ",
-        "البائع",
-        "المنتج",
-        "الباركود",
-        "SKU",
-        "اللون",
-        "المقاس",
-        "الكمية المباعة",
-        "الكمية المرتجعة",
-        "الكمية المتبقية",
-        "ثمن البيع (DH)",
-        "ثمن الشراء (DH)",
-        "الربح الإجمالي (DH)",
-        "Sayyar (DH)",
-        "الربح الصافي (DH)"
+        "رقم البيع", "التاريخ", "البائع", "المنتج",
+        "الباركود", "SKU", "اللون", "المقاس",
+        "الكمية المباعة", "الكمية المرتجعة", "الكمية المتبقية",
+        "ثمن البيع (DH)", "ثمن الشراء (DH)",
+        "الربح الإجمالي (DH)", "Sayyar (DH)", "الربح الصافي (DH)"
     ]
     : [
-        "N° vente",
-        "Date",
-        "Vendeur",
-        "Produit",
-        "Code-barres",
-        "SKU",
-        "Couleur",
-        "Taille",
-        "Qté vendue",
-        "Qté retournée",
-        "Qté restante",
-        "Prix vente (DH)",
-        "Prix achat (DH)",
-        "Bénéfice brut (DH)",
-        "Sayyar (DH)",
-        "Bénéfice net (DH)"
+        "N° vente", "Date", "Vendeur", "Produit",
+        "Code-barres", "SKU", "Couleur", "Taille",
+        "Qté vendue", "Qté retournée", "Qté restante",
+        "Prix vente (DH)", "Prix achat (DH)",
+        "Bénéfice brut (DH)", "Sayyar (DH)", "Bénéfice net (DH)"
     ];
 
 // =====================================
@@ -253,6 +223,7 @@ foreach ($stockRows as $r) {
 }
 
 excelWriteRows($stockSheet, $stockData, $ar);
+excelFormatColumns($stockSheet, ["J", "K"], ["H", "I"]);
 
 // =====================================
 // FEUILLE VENTES
@@ -290,6 +261,7 @@ foreach ($salesRows as $r) {
 }
 
 excelWriteRows($salesSheet, $salesData, $ar);
+excelFormatColumns($salesSheet, ["L", "M", "N", "O"], ["I", "J", "K"]);
 
 // =====================================
 // FEUILLE BÉNÉFICES
@@ -328,6 +300,11 @@ foreach ($profitRows as $r) {
 }
 
 excelWriteRows($profitSheet, $profitData, $ar);
+excelFormatColumns(
+    $profitSheet,
+    ["L", "M", "N", "O", "P"],
+    ["I", "J", "K"]
+);
 
 // =====================================
 // FINALISATION
