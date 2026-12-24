@@ -16,6 +16,11 @@ $tr = [
         "search_placeholder" => "Nom, marque, code-barres, couleur...",
         "all_categories" => "Toutes les catégories",
         "search" => "Rechercher",
+        "camera" => "Scanner un code-barres",
+        "scanner_title" => "Scanner le code-barres",
+        "scanner_help" => "Placez le code-barres devant la caméra.",
+        "scanner_close" => "Fermer",
+        "camera_error" => "Impossible d'accéder à la caméra. Vérifiez l'autorisation du navigateur.",
         "reset" => "Réinitialiser",
         "found" => "produit(s) trouvé(s)",
         "empty_title" => "Aucun produit trouvé",
@@ -38,6 +43,11 @@ $tr = [
         "search_placeholder" => "الاسم، الماركة، الباركود، اللون...",
         "all_categories" => "جميع الفئات",
         "search" => "بحث",
+        "camera" => "مسح الباركود بالكاميرا",
+        "scanner_title" => "مسح الباركود",
+        "scanner_help" => "وجّه الباركود أمام الكاميرا.",
+        "scanner_close" => "إغلاق",
+        "camera_error" => "تعذر تشغيل الكاميرا. تحقق من صلاحية استعمالها في المتصفح.",
         "reset" => "إعادة ضبط",
         "found" => "منتج تم العثور عليه",
         "empty_title" => "لم يتم العثور على أي منتج",
@@ -262,6 +272,77 @@ function e($value) {
             box-shadow: 0 0 0 3px rgba(108, 99, 255, .12);
         }
 
+        .camera-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            min-width: 44px;
+            padding: 10px 12px;
+            border: 1px solid #d8d5ff;
+            border-radius: 8px;
+            background: #f2f1ff;
+            color: #574fe0;
+            cursor: pointer;
+            font-size: 18px;
+        }
+
+        .camera-btn:hover {
+            background: #e8e6ff;
+        }
+
+        .scanner-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: rgba(15, 18, 35, .72);
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+
+        .scanner-modal.open {
+            display: flex;
+        }
+
+        .scanner-box {
+            width: 100%;
+            max-width: 460px;
+            background: #fff;
+            border-radius: 14px;
+            padding: 20px;
+            text-align: center;
+            box-shadow: 0 12px 40px rgba(0,0,0,.25);
+        }
+
+        .scanner-box h3 {
+            margin: 0 0 8px;
+        }
+
+        .scanner-help {
+            color: #777;
+            font-size: 14px;
+            margin: 0 0 15px;
+        }
+
+        #barcode-reader {
+            width: 100%;
+            overflow: hidden;
+            border-radius: 10px;
+        }
+
+        #scanner-status {
+            color: #b45309;
+            font-size: 13px;
+            margin: 12px 0;
+            min-height: 18px;
+        }
+
+        .scanner-close {
+            margin-top: 8px;
+        }
+
         .table-container {
             background: white;
             border-radius: 12px;
@@ -409,10 +490,21 @@ function e($value) {
 
             <input
                 type="search"
+                id="productSearch"
                 name="q"
                 placeholder="<?= e($tr["search_placeholder"]) ?>"
                 value="<?= e($q) ?>"
             >
+
+            <button
+                type="button"
+                class="camera-btn"
+                id="openScanner"
+                title="<?= e($tr["camera"]) ?>"
+                aria-label="<?= e($tr["camera"]) ?>"
+            >
+                <span aria-hidden="true">📷</span>
+            </button>
 
             <select name="category">
 
@@ -442,6 +534,20 @@ function e($value) {
             </a>
 
         </form>
+
+        <div class="scanner-modal" id="scannerModal" role="dialog" aria-modal="true" aria-labelledby="scannerTitle">
+            <div class="scanner-box">
+                <h3 id="scannerTitle"><?= e($tr["scanner_title"]) ?></h3>
+                <p class="scanner-help"><?= e($tr["scanner_help"]) ?></p>
+
+                <div id="barcode-reader"></div>
+                <p id="scanner-status" role="status" aria-live="polite"></p>
+
+                <button type="button" class="btn btn-secondary scanner-close" id="closeScanner">
+                    <?= e($tr["scanner_close"]) ?>
+                </button>
+            </div>
+        </div>
 
         <div class="count">
             <?= count($products) ?>
@@ -556,6 +662,105 @@ function e($value) {
     </div>
 
 </div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(() => {
+    const openButton = document.getElementById("openScanner");
+    const closeButton = document.getElementById("closeScanner");
+    const modal = document.getElementById("scannerModal");
+    const searchInput = document.getElementById("productSearch");
+    const searchForm = document.querySelector(".filters");
+    const status = document.getElementById("scanner-status");
+
+    let scanner = null;
+    let scannerRunning = false;
+
+    async function stopScanner() {
+        if (scanner && scannerRunning) {
+            try {
+                await scanner.stop();
+            } catch (error) {
+                console.warn("Scanner stop:", error);
+            }
+            scannerRunning = false;
+        }
+
+        if (scanner) {
+            try {
+                await scanner.clear();
+            } catch (error) {
+                console.warn("Scanner clear:", error);
+            }
+            scanner = null;
+        }
+    }
+
+    async function closeScanner() {
+        await stopScanner();
+        modal.classList.remove("open");
+        status.textContent = "";
+    }
+
+    async function startScanner() {
+        if (typeof Html5Qrcode === "undefined") {
+            status.textContent = "<?= e($tr["camera_error"]) ?>";
+            return;
+        }
+
+        status.textContent = "";
+        scanner = new Html5Qrcode("barcode-reader");
+
+        try {
+            await scanner.start(
+                { facingMode: "environment" },
+                {
+                    fps: 10,
+                    qrbox: function(viewWidth, viewHeight) {
+                        const width = Math.min(viewWidth * 0.85, 320);
+                        const height = Math.min(viewHeight * 0.45, 140);
+                        return { width: width, height: height };
+                    },
+                    aspectRatio: 1.777
+                },
+                async function(decodedText) {
+                    searchInput.value = decodedText;
+                    await closeScanner();
+                    searchForm.submit();
+                },
+                function() {
+                    // Ignorer les erreurs de lecture entre deux images.
+                }
+            );
+
+            scannerRunning = true;
+        } catch (error) {
+            console.error("Camera error:", error);
+            status.textContent = "<?= e($tr["camera_error"]) ?>";
+            await stopScanner();
+        }
+    }
+
+    openButton.addEventListener("click", async () => {
+        modal.classList.add("open");
+        await startScanner();
+    });
+
+    closeButton.addEventListener("click", closeScanner);
+
+    modal.addEventListener("click", (event) => {
+        if (event.target === modal) {
+            closeScanner();
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && modal.classList.contains("open")) {
+            closeScanner();
+        }
+    });
+})();
+</script>
 
 </body>
 </html>
